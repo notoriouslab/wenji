@@ -2,7 +2,7 @@
 
 ### Requirement: Query logging is opt-in and minimal
 
-Queries SHALL be logged only when `WENJI_QUERY_LOG_DB` is set, to a SQLite file separate from the corpus database with mode `0600`. Each row SHALL hold exactly: `id`, UTC timestamp, kind (`ask` or `search`), the question truncated to 500 characters, the ids of the first 10 matched articles after all filters are applied, and an outcome. IP addresses, user agents, identities, cookies, conversation history and answer text SHALL NOT be stored. `POST /api/ask` and `GET /api/ask/stream` SHALL log as `ask`; `GET /api/search` and the home page with a non-empty `q` SHALL log as `search`. Requests answered with a 4xx or 5xx status SHALL NOT be logged, nor SHALL home page searches that failed or ran before the search engine was ready.
+Queries SHALL be logged only when `WENJI_QUERY_LOG_DB` is set, to a SQLite file separate from the corpus database with mode `0600`. Each row SHALL hold exactly: `id`, UTC timestamp, kind (`ask` or `search`), the question truncated to 500 characters, the ids of the first 10 matched articles after all filters are applied, and an outcome. IP addresses, user agents, identities, cookies, conversation history and answer text SHALL NOT be stored. `POST /api/ask` and `GET /api/ask/stream` SHALL log as `ask`; `GET /api/search` and the home page with a non-empty `q` SHALL log as `search`. Requests answered with a 4xx or 5xx status SHALL NOT be logged, nor SHALL streamed asks aborted by a server error, nor SHALL home page searches that failed or ran before the search engine was ready. While logging is enabled, query strings SHALL be omitted from the uvicorn access log, which carries client addresses.
 
 #### Scenario: disabled by default
 

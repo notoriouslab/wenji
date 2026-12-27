@@ -36,6 +36,7 @@
           required>
         <button type="submit">搜尋</button>
       </form>
+      {% include "_query_log_notice.html" %}
     </div>
 
     {% if topic_shortcuts %}
@@ -107,6 +108,7 @@
     </aside>
 
     <section class="results">
+      {% include "_query_log_notice.html" %}
       {% if not error %}
         {% if results %}
         <div style="margin-bottom: 2rem; border-bottom: 1px solid var(--color-border); padding-bottom: 1rem;">

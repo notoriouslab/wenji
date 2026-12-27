@@ -37,14 +37,14 @@
 
 ## Phase 4 — 查詢紀錄（D4）
 
-- [ ] 4.1 新增 `tests/wenji/test_query_log.py` 失敗測試：欄位內容、500 字截斷、10 筆上限、過期刪除、24 小時清理間隔、檔案權限 0600、天數設定的有效與無效值、並行寫入 50 筆不遺失
-- [ ] 4.2 新增 `observability/query_log.py`：`QueryLog(path, days)`、`record(kind, question, article_ids, outcome)`、`load_query_log_from_env()`
-- [ ] 4.3 `web/app.py` 啟動時建立；路徑無法寫入時拋出 `StartupError`，訊息含 `WENJI_QUERY_LOG_DB`
-- [ ] 4.4 在 D4 列出的四個記錄點寫入；串流以 generator 的 `finally` 記錄，以「是否已收到 `done`」的旗標區分 `interrupted`
-- [ ] 4.5 為判定 `llm_failed`，`StreamEvent` 增加 `failed: bool = False`，`ask_stream` 送出 `done` 時帶 `failed=stream_failed`，SSE 輸出格式不變；POST 依 D4 以 `answer is None` 且有命中文章判定
-- [ ] 4.6 測試：D4 每種 `outcome` 各一；首頁搜尋一次只有一列；記錄失敗時請求仍成功；首頁在搜尋引擎未就緒時不記錄；帶篩選的首頁搜尋記錄篩選後的文章；未開啟時不建立任何檔案；資料表欄位恰為六個
-- [ ] 4.7 首頁、搜尋結果頁、問答頁加入告知；測試：開啟時出現且天數正確，關閉時不出現
-- [ ] 4.8 Gate
+- [x] 4.1 新增 `tests/wenji/test_query_log.py` 失敗測試：欄位內容、500 字截斷、10 筆上限、過期刪除、24 小時清理間隔、檔案權限 0600、天數設定的有效與無效值、並行寫入 50 筆不遺失
+- [x] 4.2 新增 `observability/query_log.py`：`QueryLog(path, days)`、`record(kind, question, article_ids, outcome)`、`load_query_log_from_env()`
+- [x] 4.3 `web/app.py` 啟動時建立；路徑無法寫入時拋出 `StartupError`，訊息含 `WENJI_QUERY_LOG_DB`
+- [x] 4.4 在 D4 列出的四個記錄點寫入；串流以 generator 的 `finally` 記錄，以「是否已收到 `done`」的旗標區分 `interrupted`
+- [x] 4.5 為判定 `llm_failed`，`StreamEvent` 增加 `failed: bool = False`，`ask_stream` 送出 `done` 時帶 `failed=stream_failed`，SSE 輸出格式不變；POST 依 D4 以 `answer is None` 且有命中文章判定
+- [x] 4.6 測試：D4 每種 `outcome` 各一；首頁搜尋一次只有一列；記錄失敗時請求仍成功；首頁在搜尋引擎未就緒時不記錄；帶篩選的首頁搜尋記錄篩選後的文章；未開啟時不建立任何檔案；資料表欄位恰為六個
+- [x] 4.7 首頁、搜尋結果頁、問答頁加入告知；測試：開啟時出現且天數正確，關閉時不出現
+- [x] 4.8 Gate
 
 ## Phase 5 — 轉繁模式（D6）與教學（D7）
 

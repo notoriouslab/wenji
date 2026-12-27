@@ -24,11 +24,13 @@ import os
 import re
 import sqlite3
 import threading
+from collections.abc import Generator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
@@ -54,6 +56,7 @@ from wenji.classify.axes_loader import UNCLASSIFIED, AxesConfig, load_axes_confi
 from wenji.core.db import connect
 from wenji.core.errors import ConfigError, StartupError, WenjiError
 from wenji.observability.health import _is_startup_check_disabled, check_consistency
+from wenji.observability.query_log import ask_outcome, load_query_log_from_env, search_outcome
 from wenji.search import Searcher
 from wenji.web.branding import load_branding_from_env, load_cors_origins_from_env
 
@@ -196,6 +199,28 @@ def _plain_preview(text: str, n: int = 36) -> str:
     return s[:n]
 
 
+class _EventStreamResponse(StreamingResponse):
+    """SSE response that closes its generator as soon as the client is gone.
+
+    Starlette leaves an abandoned sync generator to garbage collection, which
+    can delay its ``finally`` block (database close, query log) indefinitely.
+    """
+
+    media_type = "text/event-stream"
+
+    def __init__(self, events: Generator[str, None, None], **kwargs: Any) -> None:
+        super().__init__(events, **kwargs)
+        self._events = events
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Shielded: a disconnect may have cancelled the current task.
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(self._events.close)
+
+
 def _axes_config_from_env() -> AxesConfig | None:
     """Load AxesConfig from WENJI_AXES_YAML, or return None on unset/error."""
     path = os.environ.get("WENJI_AXES_YAML")
@@ -328,6 +353,14 @@ def create_app(
     templates.env.globals["ask_hint"] = web_cfg.ask_hint
     templates.env.globals["ask_placeholder"] = web_cfg.ask_placeholder
     templates.env.globals["ask_examples"] = web_cfg.ask_examples
+
+    query_log = load_query_log_from_env(resolved_db_path)
+    templates.env.globals["query_log_days"] = query_log.days if query_log else None
+
+    def _log_search(q: str, results: list[dict[str, Any]]) -> None:
+        if query_log:
+            ids = [r["article_id"] for r in results]
+            query_log.record("search", q, ids, search_outcome(ids))
 
     state: dict[str, Any] = {
         "db_path": resolved_db_path,
@@ -868,6 +901,7 @@ def create_app(
                 finally:
                     filter_conn.close()
                 results = results[:limit]
+            _log_search(q, results)
             return JSONResponse({"results": results, "query": q})
         except WenjiError as exc:
             return JSONResponse(status_code=504, content={"error": str(exc)})
@@ -958,7 +992,7 @@ def create_app(
         def _run():
             asker = _get_asker()
             try:
-                return asker.ask(
+                answer = asker.ask(
                     q,
                     k=k_raw,
                     axis=axis,
@@ -968,6 +1002,12 @@ def create_app(
                 )
             finally:
                 asker.db.close()
+            if query_log:
+                ids = [r.article_id for r in answer.retrieval]
+                # Failed answers are never cached, so None always means "failed now".
+                outcome = ask_outcome(ids, answer.answer, failed=answer.answer is None)
+                query_log.record("ask", q, ids, outcome)
+            return answer
 
         result = await run_in_threadpool(_run)
         payload = asdict(result)
@@ -1013,6 +1053,9 @@ def create_app(
             # close() lives here, not in the route body: the generator outlives
             # the request handler and a caller can disconnect mid-stream.
             text_parts: list[str] = []
+            article_ids: list[str] = []
+            outcome: str | None = None
+            retrieved = False
             try:
                 for ev in asker.ask_stream(
                     q,
@@ -1023,6 +1066,8 @@ def create_app(
                     db_lock=_query_lock,
                 ):
                     if ev.kind == "meta":
+                        article_ids = [r.article_id for r in ev.retrieval]
+                        retrieved = True
                         yield _sse(
                             "meta",
                             {
@@ -1039,18 +1084,27 @@ def create_app(
                         # client can swap it in (same renderer as POST /api/ask).
                         done_payload: dict[str, Any] = {}
                         full_text = "".join(text_parts)
+                        # Before the yield: the client may hang up on receiving it.
+                        outcome = ask_outcome(article_ids, full_text, failed=ev.failed)
                         if full_text:
                             done_payload["narrative_html"] = _render_narrative(full_text)
                         yield _sse("done", done_payload)
             except WenjiError as exc:
                 logger.warning("ask stream aborted: %s", exc)
                 yield _sse("error", {"detail": str(exc)})
+            except GeneratorExit:
+                # The visitor left; "done" may already have settled the outcome.
+                if outcome is None:
+                    outcome = "no_results" if retrieved and not article_ids else "interrupted"
+                raise
             finally:
                 asker.db.close()
+                # Still None after a server error, which is not logged (like a 5xx).
+                if query_log and outcome:
+                    query_log.record("ask", q, article_ids, outcome)
 
-        return StreamingResponse(
+        return _EventStreamResponse(
             _events(),
-            media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
                 # Cloudflare / nginx must not buffer, or the whole point of
@@ -1222,6 +1276,7 @@ def create_app(
                         finally:
                             filter_conn.close()
                     results = results[:10]
+                    _log_search(q, results)
                 except WenjiError as exc:
                     error_message = f"搜尋失敗：{exc}"
 

@@ -901,3 +901,9 @@ h1, h2, h3, h4 {
   .chat-submit { margin-left: 0; width: 100%; }
   .chat-select { max-width: none; flex: 1 1 100%; }
 }
+
+.query-log-notice {
+  margin: 0.75rem 0 1.25rem;
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+}

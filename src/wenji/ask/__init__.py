@@ -106,13 +106,15 @@ class StreamEvent:
     """One event of a streamed answer.
 
     ``kind`` is ``"meta"`` (citations, emitted as soon as retrieval finishes),
-    ``"delta"`` (an answer fragment) or ``"done"``.
+    ``"delta"`` (an answer fragment) or ``"done"``, whose ``failed`` says whether
+    the LLM broke off, before or after producing text.
     """
 
     kind: str
     text: str = ""
     citations: list[Citation] = field(default_factory=list)
     retrieval: list[SourceRef] = field(default_factory=list)
+    failed: bool = False
 
 
 def _truncate(text: str) -> str:
@@ -554,7 +556,7 @@ class Asker:
                         )
                     ),
                 )
-        yield StreamEvent(kind="done")
+        yield StreamEvent(kind="done", failed=stream_failed)
 
 
 def _answer_to_dict(answer: Answer) -> dict[str, Any]:
