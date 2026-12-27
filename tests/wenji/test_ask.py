@@ -9,9 +9,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from wenji import ask as ask_module
 from wenji.aggregate.cache import cache_get, cache_put
 from wenji.aggregate.llm import LLMClientError
 from wenji.ask import (
+    EXPANDED_SOURCE_CHARS,
+    EXPANDED_SOURCE_RANKS,
     MAX_CHUNK_CHARS_IN_PROMPT,
     MAX_CHUNKS_PER_CITATION,
     MAX_HISTORY_TURNS,
@@ -344,21 +347,40 @@ def test_ask_compose_prompt_sanitises_content_but_keeps_clause_markers() -> None
     assert prompt.count("</條文>") == 1
 
 
-def test_ask_compose_prompt_truncates_long_chunks() -> None:
-    citations = [
-        Citation(
-            article_id="a",
-            chunk_index=0,
-            title="長文",
-            snippet="",
-            bm25_score=1.0,
-            chunk_texts=["條" * (MAX_CHUNK_CHARS_IN_PROMPT + 500)],
-            chunk_indexes=[0],
-        )
-    ]
-    prompt = Asker._compose_prompt("q", citations)
+def _citation(article_id: str, texts: list[str], indexes: list[int]) -> Citation:
+    return Citation(
+        article_id=article_id,
+        chunk_index=indexes[0],
+        title=article_id,
+        snippet="",
+        bm25_score=1.0,
+        chunk_texts=texts,
+        chunk_indexes=indexes,
+    )
+
+
+def test_ask_compose_prompt_truncates_long_chunks_below_expanded_ranks() -> None:
+    top = [_citation(f"top{i}", ["短"], [0]) for i in range(EXPANDED_SOURCE_RANKS)]
+    lower = _citation("lower", ["條" * (MAX_CHUNK_CHARS_IN_PROMPT + 500)], [0])
+    prompt = Asker._compose_prompt("q", [*top, lower])
     assert "條" * MAX_CHUNK_CHARS_IN_PROMPT + "…" in prompt
     assert "條" * (MAX_CHUNK_CHARS_IN_PROMPT + 1) not in prompt
+
+
+def test_ask_compose_prompt_keeps_top_sources_whole_and_in_document_order() -> None:
+    long_clause = "條" * (MAX_CHUNK_CHARS_IN_PROMPT + 500)
+    citations = [_citation(f"a{i}", ["第七段", long_clause, "第五段"], [7, 6, 5]) for i in range(3)]
+    prompt = Asker._compose_prompt("q", citations)
+    ordered = f"<條文>第五段\n{long_clause}\n第七段</條文>"
+    assert prompt.count(ordered) == EXPANDED_SOURCE_RANKS
+    # the third source keeps the pre-expansion shape: rank order, capped chunk
+    assert f"<條文>第七段\n{'條' * MAX_CHUNK_CHARS_IN_PROMPT}…\n第五段</條文>" in prompt
+
+
+def test_ask_compose_prompt_accepts_citations_without_indexes() -> None:
+    """Library callers may build citations by hand; order is then left alone."""
+    citation = _citation("a", ["乙", "甲"], [0])
+    assert "<條文>乙\n甲</條文>" in Asker._compose_prompt("q", [citation])
 
 
 def test_ask_llm_success_populates_answer_and_citations(
@@ -447,11 +469,109 @@ def test_build_citations_returns_clause_text_from_db(
     assert len(citations) == 1
     c = citations[0]
     assert c.chunk_texts, "clause text must be populated when a chunk matches"
-    assert len(c.chunk_texts) <= MAX_CHUNKS_PER_CITATION
+    assert sum(map(len, c.chunk_texts)) <= EXPANDED_SOURCE_CHARS
     assert len(c.chunk_indexes) == len(c.chunk_texts)
     assert c.chunk_index == c.chunk_indexes[0]
     # the clause holding the answer must be among the fed chunks
     assert any("8000" in t for t in c.chunk_texts)
+
+
+def _insert_chunks(conn: sqlite3.Connection, article_id: str, texts: list[str]) -> None:
+    for idx, text in enumerate(texts):
+        conn.execute(
+            "INSERT INTO chunks_fts (chunk_id, article_id, chunk_index, title, "
+            "title_raw, chunk_text, chunk_text_raw, tags, tags_raw, source_type, "
+            "pub_year) VALUES (?, ?, ?, '', '', ?, ?, '', '', 'policy', 2023)",
+            (f"{article_id}-{idx:04d}", article_id, idx, " ".join(text), text),
+        )
+
+
+@pytest.fixture
+def chunk_db():
+    conn = connect(":memory:")
+    initialise_schema(conn)
+    yield conn
+    conn.close()
+
+
+def _cite(conn: sqlite3.Connection, *article_ids: str) -> list[Citation]:
+    asker = Asker(conn, _MockLLMClient(), searcher=MagicMock())
+    refs = [SourceRef(article_id=a, title=a, snippet="s", bm25_score=1.0) for a in article_ids]
+    return asker._build_citations("罰金規定", refs)
+
+
+def test_short_top_article_is_fed_whole(chunk_db: sqlite3.Connection) -> None:
+    _insert_chunks(chunk_db, "before", ["鄰篇甲"])
+    _insert_chunks(chunk_db, "a", ["甲段", "乙段", "罰金由駕駛支付", "丁段", "戊段"])
+    _insert_chunks(chunk_db, "after", ["鄰篇乙"])
+    c = _cite(chunk_db, "a")[0]
+    assert c.chunk_index == 2
+    assert c.chunk_indexes == [2, 0, 1, 3, 4]
+    assert c.matched_chunk_count == 1
+    assert c.chunk_texts == ["罰金由駕駛支付", "甲段", "乙段", "丁段", "戊段"]
+
+
+def test_article_exactly_at_the_budget_is_fed_whole(chunk_db: sqlite3.Connection) -> None:
+    quarter = EXPANDED_SOURCE_CHARS // 4
+    texts = ["甲" * quarter, "罰金" + "乙" * (quarter - 2), "丙" * quarter, "丁" * quarter]
+    _insert_chunks(chunk_db, "a", texts)
+    c = _cite(chunk_db, "a")[0]
+    assert c.chunk_indexes == [1, 0, 2, 3]
+    assert sum(map(len, c.chunk_texts)) == EXPANDED_SOURCE_CHARS
+
+
+def test_long_top_article_adds_neighbours_within_budget(chunk_db: sqlite3.Connection) -> None:
+    texts = ["始" * 1000 for _ in range(8)]
+    texts[3] = "前" * 900
+    texts[4] = "罰金" + "中" * 1500
+    texts[5] = "後" * 1200
+    _insert_chunks(chunk_db, "a", texts)
+    c = _cite(chunk_db, "a")[0]
+    assert c.chunk_indexes == [4, 3, 5]
+    assert sum(map(len, c.chunk_texts)) <= EXPANDED_SOURCE_CHARS
+
+
+def test_neighbour_that_does_not_fit_does_not_stop_later_ones(
+    chunk_db: sqlite3.Connection,
+) -> None:
+    _insert_chunks(chunk_db, "a", ["始" * 2000, "前" * 500, "罰金" + "中" * 2000, "後" * 2500])
+    c = _cite(chunk_db, "a")[0]
+    # the following chunk (2500) would exceed the budget; the previous one fits
+    assert c.chunk_indexes == [2, 1]
+
+
+def test_oversized_first_match_is_cut_and_sent_alone(chunk_db: sqlite3.Connection) -> None:
+    _insert_chunks(chunk_db, "a", ["前", "罰金" + "中" * 5000, "後"])
+    c = _cite(chunk_db, "a")[0]
+    assert c.chunk_indexes == [1]
+    assert c.chunk_texts[0].endswith("…")
+    assert len(c.chunk_texts[0]) == EXPANDED_SOURCE_CHARS + 1
+
+
+def test_lower_ranks_keep_top_matches_only(chunk_db: sqlite3.Connection) -> None:
+    for a in ("a", "b", "c"):
+        _insert_chunks(chunk_db, a, ["甲段", "罰金一", "丙段", "罰金二", "罰金三", "罰金四"])
+    first, second, third = _cite(chunk_db, "a", "b", "c")
+    assert len(first.chunk_indexes) == len(second.chunk_indexes) == 6
+    assert len(third.chunk_indexes) == MAX_CHUNKS_PER_CITATION
+    assert first.matched_chunk_count == third.matched_chunk_count == MAX_CHUNKS_PER_CITATION
+
+
+def test_unmatched_top_article_does_not_promote_the_third(chunk_db: sqlite3.Connection) -> None:
+    _insert_chunks(chunk_db, "none", ["無關內容", "其他內容"])
+    for a in ("b", "c"):
+        _insert_chunks(chunk_db, a, ["甲段", "罰金一", "丙段"])
+    first, second, third = _cite(chunk_db, "none", "b", "c")
+    assert first.chunk_texts == []
+    assert second.chunk_indexes == [1, 0, 2]
+    assert third.chunk_indexes == [1]
+    assert [c.matched_chunk_count for c in (first, second, third)] == [0, 1, 1]
+
+
+def test_prompt_revision_invalidates_cached_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = Asker._cache_key("因信稱義", 5, None, None)
+    monkeypatch.setattr(ask_module, "ASK_PROMPT_REVISION", ask_module.ASK_PROMPT_REVISION + 1)
+    assert Asker._cache_key("因信稱義", 5, None, None) != before
 
 
 def test_build_citations_empty_lists_when_nothing_matches(asker: Asker) -> None:
@@ -495,6 +615,7 @@ def test_citation_deserialises_cache_rows_written_before_chunk_fields() -> None:
     assert answer.citations[0].chunk_texts == []
     assert answer.citations[0].chunk_indexes == []
     assert answer.citations[0].chunk_index == 3
+    assert answer.citations[0].matched_chunk_count == 0
 
 
 def test_ask_does_not_cache_transient_llm_failure(
@@ -635,7 +756,7 @@ def test_ask_cache_key_separates_same_followup_under_different_history() -> None
 
 
 def test_ask_cache_key_unchanged_for_single_turn_requests() -> None:
-    """Single-turn keys must stay byte-identical so 0.5.x rows keep hitting."""
+    """No history, ``None`` and ``[]`` are the same question."""
     assert Asker._cache_key("因信稱義", 5, None, None) == Asker._cache_key(
         "因信稱義", 5, None, None, None
     )

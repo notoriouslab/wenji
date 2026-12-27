@@ -39,6 +39,17 @@ MAX_CHUNKS_PER_CITATION = 3
 #: Per-chunk character cap in the prompt, bounding token cost for long chunks.
 MAX_CHUNK_CHARS_IN_PROMPT = 1200
 
+#: The best-ranked articles are fed more generously: whole when they fit the
+#: character budget, otherwise their matches plus neighbouring chunks. Measured
+#: on 15 policy questions, the clause holding the answer reached the prompt 13
+#: times instead of 10; widening the budget to 6000 gained nothing more.
+EXPANDED_SOURCE_RANKS = 2
+EXPANDED_SOURCE_CHARS = 4000
+
+#: Bump whenever the prompt's shape or grounding changes. It is part of the
+#: cache key, so answers produced under the old shape are not replayed.
+ASK_PROMPT_REVISION = 2
+
 #: Conversation turns considered when rewriting a follow-up. The web layer
 #: rejects longer histories; the library slices defensively for direct callers.
 MAX_HISTORY_TURNS = 10
@@ -60,11 +71,14 @@ class Citation:
     """Chunk-level citation referenced by an :class:`Answer`.
 
     ``chunk_texts`` carries the clause text that actually grounded the answer
-    (top-3 matching chunks, markdown-stripped) and ``chunk_indexes`` their
-    positions; ``chunk_index`` stays as the first index for backward
-    compatibility. Both lists default to empty so answers cached before these
-    fields existed still deserialise (:func:`_answer_from_dict` unpacks cache
-    rows straight into this dataclass).
+    (markdown-stripped; matching chunks first in rank order, then any extra
+    context in document order) and ``chunk_indexes`` their positions;
+    ``chunk_index`` stays as the first index for backward compatibility. The
+    first ``matched_chunk_count`` entries matched the question; the rest are
+    context for the LLM that a UI should not present as the cited clause. Both
+    lists default to empty so answers cached before these fields existed still
+    deserialise (:func:`_answer_from_dict` unpacks cache rows straight into this
+    dataclass).
     """
 
     article_id: str
@@ -74,6 +88,7 @@ class Citation:
     bm25_score: float
     chunk_texts: list[str] = field(default_factory=list)
     chunk_indexes: list[int] = field(default_factory=list)
+    matched_chunk_count: int = 0
 
 
 @dataclass
@@ -165,14 +180,15 @@ class Asker:
         than the rewritten query so that a cache hit costs **zero** LLM calls —
         keying on the rewrite would force a rewrite call before every lookup.
 
-        Single-turn keys stay byte-identical to 0.5.x (the ``history`` entry is
-        omitted when absent) so existing cache rows keep hitting.
+        :data:`ASK_PROMPT_REVISION` participates too, so changing what the LLM
+        is grounded on retires answers cached under the earlier shape.
         """
         canonical: dict[str, Any] = {
             "query": query,
             "k": k,
             "axis": axis,
             "filter": filter.canonical_dict() if filter is not None else None,
+            "prompt_revision": ASK_PROMPT_REVISION,
         }
         if history:
             canonical["history"] = [
@@ -271,18 +287,79 @@ class Asker:
         each chunk are sanitised individually and the literal ``<條文>`` markers
         are assembled afterwards — sanitising the joined block would escape the
         markers into ``&lt;條文&gt;`` and destroy the structure.
+
+        The top :data:`EXPANDED_SOURCE_RANKS` sources were already bounded by
+        :meth:`_expand_source`; they read in document order, uncut.
         """
         blocks: list[str] = []
         for i, c in enumerate(citations):
-            body_parts = [
-                sanitize_prompt_input(_truncate(text)) for text in c.chunk_texts if text.strip()
-            ]
+            if i < EXPANDED_SOURCE_RANKS:
+                texts = c.chunk_texts
+                if len(c.chunk_indexes) == len(texts):
+                    by_position = sorted(zip(c.chunk_indexes, texts, strict=True))
+                    texts = [text for _, text in by_position]
+            else:
+                texts = [_truncate(text) for text in c.chunk_texts]
+            body_parts = [sanitize_prompt_input(text) for text in texts if text.strip()]
             body = "\n".join(body_parts) if body_parts else sanitize_prompt_input(c.snippet)
             blocks.append(f"[{i + 1}] {sanitize_prompt_input(c.title)}\n<條文>{body}</條文>")
         return ASK_PROMPT.format(
             query=sanitize_prompt_input(query),
             sources="\n\n".join(blocks),
         )
+
+    def _chunk_at(self, article_id: str, rowid: int) -> tuple[int, str] | None:
+        """Return ``(chunk_index, plain text)`` if that row belongs to the article."""
+        row = self.db.execute(
+            "SELECT article_id, chunk_index, chunk_text_raw FROM chunks_fts WHERE rowid = ?",
+            (rowid,),
+        ).fetchone()
+        if row is None or row[0] != article_id:
+            return None
+        return int(row[1]), strip_markdown_for_snippet(row[2] or "").strip()
+
+    def _expand_source(
+        self, article_id: str, matches: list[tuple[int, int, str]]
+    ) -> list[tuple[int, str]]:
+        """Widen a top-ranked article's context beyond its matching chunks.
+
+        ``matches`` are ``(rowid, chunk_index, text)`` in rank order. Ingest
+        writes an article's chunks as consecutive rows, so neighbours are
+        reached by rowid; ``article_id`` is unindexed in the FTS table and
+        filtering on it would scan every chunk (249 ms vs 0.4 ms measured on
+        124k chunks).
+        """
+        matched = {index: text for _, index, text in matches}
+
+        whole = dict(matched)
+        for step in (1, -1):
+            rowid = matches[0][0] + step
+            while sum(map(len, whole.values())) <= EXPANDED_SOURCE_CHARS:
+                chunk = self._chunk_at(article_id, rowid)
+                if chunk is None:
+                    break
+                whole.setdefault(*chunk)
+                rowid += step
+        if sum(map(len, whole.values())) <= EXPANDED_SOURCE_CHARS:
+            chosen = whole
+        else:
+            _, first_index, first_text = matches[0]
+            if len(first_text) > EXPANDED_SOURCE_CHARS:
+                return [(first_index, first_text[:EXPANDED_SOURCE_CHARS] + "…")]
+            candidates = [(index, text) for _, index, text in matches]
+            for rowid, _, _ in matches:
+                for neighbour in (rowid + 1, rowid - 1):
+                    chunk = self._chunk_at(article_id, neighbour)
+                    if chunk is not None:
+                        candidates.append(chunk)
+            chosen, used = {}, 0
+            for index, text in candidates:
+                if index not in chosen and used + len(text) <= EXPANDED_SOURCE_CHARS:
+                    chosen[index] = text
+                    used += len(text)
+
+        extra = sorted((i, t) for i, t in chosen.items() if i not in matched and t)
+        return [(i, t) for i, t in matched.items() if i in chosen] + extra
 
     def _build_citations(
         self,
@@ -299,13 +376,12 @@ class Asker:
             return []
         fts_query = build_fts_query_or(query, column="chunk_text") if query.strip() else ""
         citations: list[Citation] = []
-        for sr in retrieval:
-            chunk_indexes: list[int] = []
-            chunk_texts: list[str] = []
+        for rank, sr in enumerate(retrieval):
+            matches: list[tuple[int, int, str]] = []
             if fts_query:
                 try:
                     rows = self.db.execute(
-                        "SELECT chunk_index, chunk_text_raw FROM chunks_fts "
+                        "SELECT rowid, chunk_index, chunk_text_raw FROM chunks_fts "
                         "WHERE chunks_fts MATCH ? AND article_id = ? "
                         "ORDER BY bm25(chunks_fts) ASC LIMIT ?",
                         (fts_query, sr.article_id, MAX_CHUNKS_PER_CITATION),
@@ -317,21 +393,25 @@ class Asker:
                         exc_info=True,
                     )
                     rows = []
-                for chunk_index, chunk_text_raw in rows:
+                for rowid, chunk_index, chunk_text_raw in rows:
                     plain = strip_markdown_for_snippet(chunk_text_raw or "").strip()
-                    if not plain:
-                        continue
-                    chunk_indexes.append(int(chunk_index))
-                    chunk_texts.append(plain)
+                    if plain:
+                        matches.append((rowid, int(chunk_index), plain))
+            if matches and rank < EXPANDED_SOURCE_RANKS:
+                chunks = self._expand_source(sr.article_id, matches)
+            else:
+                chunks = [(index, text) for _, index, text in matches]
+            matched = {index for _, index, _ in matches}
             citations.append(
                 Citation(
                     article_id=sr.article_id,
-                    chunk_index=chunk_indexes[0] if chunk_indexes else 0,
+                    chunk_index=chunks[0][0] if chunks else 0,
                     title=sr.title,
                     snippet=sr.snippet,
                     bm25_score=sr.bm25_score,
-                    chunk_texts=chunk_texts,
-                    chunk_indexes=chunk_indexes,
+                    chunk_texts=[text for _, text in chunks],
+                    chunk_indexes=[index for index, _ in chunks],
+                    matched_chunk_count=sum(index in matched for index, _ in chunks),
                 )
             )
         return citations

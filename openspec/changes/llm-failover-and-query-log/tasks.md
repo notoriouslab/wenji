@@ -5,15 +5,17 @@
 
 ## Phase 1 — 條文餵入（D5）
 
-- [ ] 1.1 `tests/wenji/test_ask.py` 新增失敗測試：短文章納入全部段落；長文章先放命中段再補後段、前段且條文總字數不超過 4,000（`…` 不計）；某候選放不下時仍嘗試後面較小的候選；第 1 名無命中段時不由第 3 名遞補；第一命中段超過 4,000 字時截斷並只放該段；無命中段時 `chunk_texts == []`；第 3 名維持 3 段與 1,200 字
-- [ ] 1.1a 調整三個受新規格影響的既有測試：`test_ask_compose_prompt_truncates_long_chunks` 改為驗第 3 名的 1,200 字截斷；檢查 `len(c.chunk_texts) <= MAX_CHUNKS_PER_CITATION` 的斷言改為驗總字數上限；`test_ask_cache_key_unchanged_for_single_turn_requests` 的斷言仍成立，只更新 docstring 中「0.5.x 快取可繼續命中」的說法
-- [ ] 1.2 `ask/__init__.py` 新增 `EXPANDED_SOURCE_RANKS = 2`、`EXPANDED_SOURCE_CHARS = 4000`，在 `_build_citations` 實作 D5 規則 1–4
-- [ ] 1.3 `_compose_prompt` 對前 2 名依 `chunk_indexes` 由小到大排列，且不再套用 1,200 字截斷；第 3 名之後不變
-- [ ] 1.4 在 `ask/__init__.py` 定義 `ASK_PROMPT_REVISION = 2`，`_cache_key` 加入 `"prompt_revision": ASK_PROMPT_REVISION`，更新 docstring；測試：修改常數後鍵值不同、對話歷史仍影響鍵值
-- [ ] 1.5 `src/wenji/web/static/ask.js` 的 `renderCitations` 每篇只取 `chunk_texts` 前 3 段
-- [ ] 1.6 命中檢查：以 `notes/clause-feed/feed2.py` 的 15 題為準，改為呼叫實作後的 `Asker._compose_prompt`；15 題中答案條文進入提示詞的題數為 13，並附逐題清單
-- [ ] 1.7 G4 前後對照：以 Groq `qwen/qwen3.8-27b` 跑同樣 15 題的舊、新提示詞。舊提示詞以 `git worktree add ../wenji-0.6.3 v0.6.3` 並設 `PYTHONPATH=../wenji-0.6.3/src` 產生，用完移除 worktree。逐題判定：關鍵數字全對且無捏造為對；關鍵數字缺漏或答「資料中未提及」為錯。結果存 `notes/clause-feed/results.md`。採用條件：沒有任何一題由對變錯，且答對題數增加。不符合就還原 1.2–1.4 並回報
-- [ ] 1.8 Gate
+- [x] 1.1 `tests/wenji/test_ask.py` 新增失敗測試：短文章納入全部段落；長文章先放命中段再補後段、前段且條文總字數不超過 4,000（`…` 不計）；某候選放不下時仍嘗試後面較小的候選；第 1 名無命中段時不由第 3 名遞補；第一命中段超過 4,000 字時截斷並只放該段；無命中段時 `chunk_texts == []`；第 3 名維持 3 段與 1,200 字
+- [x] 1.1a 調整三個受新規格影響的既有測試：`test_ask_compose_prompt_truncates_long_chunks` 改為驗第 3 名的 1,200 字截斷；檢查 `len(c.chunk_texts) <= MAX_CHUNKS_PER_CITATION` 的斷言改為驗總字數上限；`test_ask_cache_key_unchanged_for_single_turn_requests` 的斷言仍成立，只更新 docstring 中「0.5.x 快取可繼續命中」的說法
+- [x] 1.2 `ask/__init__.py` 新增 `EXPANDED_SOURCE_RANKS = 2`、`EXPANDED_SOURCE_CHARS = 4000`，在 `_build_citations` 實作 D5 規則 1–4
+- [x] 1.3 `_compose_prompt` 對前 2 名依 `chunk_indexes` 由小到大排列，且不再套用 1,200 字截斷；第 3 名之後不變
+- [x] 1.4 在 `ask/__init__.py` 定義 `ASK_PROMPT_REVISION = 2`，`_cache_key` 加入 `"prompt_revision": ASK_PROMPT_REVISION`，更新 docstring；測試：修改常數後鍵值不同、對話歷史仍影響鍵值
+- [x] 1.5 `src/wenji/web/static/ask.js` 的 `renderCitations` 每篇只顯示命中段（依 `matched_chunk_count`）
+- [x] 1.6 命中檢查：以 `notes/clause-feed/feed2.py` 的 15 題為準，改為呼叫實作後的 `Asker._compose_prompt`；15 題中答案條文進入提示詞的題數為 13，並附逐題清單
+- [x] 1.7 G4 前後對照：以 Groq `qwen/qwen3.8-27b` 跑同樣 15 題的舊、新提示詞。兩側使用同一個裝有 PyPI 0.6.3 的虛擬環境：直接執行產生舊提示詞，設 `PYTHONPATH=$PWD/src` 產生新提示詞（`notes/clause-feed/gen.py`）。逐題判定：關鍵數字全對且無捏造為對；關鍵數字缺漏或答「資料中未提及」為錯。結果存 `notes/clause-feed/results.md`。採用條件：沒有任何一題由對變錯，且答對題數增加。不符合就還原 1.2–1.4 並回報
+- [x] 1.8 Gate
+
+**Phase 1 結果**：條文進入提示詞 10 → 13 題；主力 Gemma 4 與備援 Qwen 3.8 各跑 15 題，兩者都是答對 9 → 12 題，由對變錯 0 題。檢索到的文章與引用連結不變。Gemma 4 每題 29.0 → 41.6 neurons，回答時間中位 1.1 → 1.5 秒。仍答錯的 3 題：1 題條文已在提示詞但模型未採用，1 題正確文章排第 5 名，1 題正確文章不在前 5 名。
 
 ## Phase 2 — 備援切換（D1、D2）
 
