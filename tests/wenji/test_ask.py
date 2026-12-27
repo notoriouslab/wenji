@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -893,6 +894,34 @@ def test_ask_stream_failure_mid_stream_is_not_cached(
     assert [e.kind for e in events] == ["meta", "delta", "delta", "done"]
     key = Asker._cache_key("因信稱義是什麼", 2, None, None)
     assert cache_get(ask_db, key) is None
+
+
+def test_ask_releases_db_lock_while_calling_the_llm(
+    ask_db: sqlite3.Connection,
+    ask_searcher: Searcher,
+) -> None:
+    lock = threading.Lock()
+    held: list[bool] = []
+
+    def respond(messages: list[dict]) -> str:
+        held.append(lock.locked())
+        return "答案"
+
+    searched_under_lock: list[bool] = []
+    original = ask_searcher.search
+
+    def search(*args, **kwargs):
+        searched_under_lock.append(lock.locked())
+        return original(*args, **kwargs)
+
+    ask_searcher.search = search
+    asker = Asker(ask_db, _MockLLMClient(response=respond), searcher=ask_searcher)
+    history = [{"role": "user", "content": "因信稱義是什麼"}]
+    asker.ask("那行為呢？", k=2, history=history, db_lock=lock)
+
+    assert held == [False, False], "neither the rewrite nor the answer may hold the lock"
+    assert searched_under_lock == [True]
+    assert not lock.locked()
 
 
 def test_ask_stream_holds_db_lock_only_around_db_work(

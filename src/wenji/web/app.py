@@ -40,15 +40,17 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.status import HTTP_401_UNAUTHORIZED
 
 from wenji.aggregate import Aggregator, Filter
 from wenji.aggregate.llm import LLMClient
+from wenji.aggregate.provider import _llm_client_from_env as _llm_client_from_env
+from wenji.aggregate.provider import llm_from_env
 from wenji.ask import MAX_HISTORY_TURNS, Asker
 from wenji.browse.tag import TagBrowser
 from wenji.classify.axes_loader import UNCLASSIFIED, AxesConfig, load_axes_config
-from wenji.config.llm import load_llm_extra_body_from_env
 from wenji.core.db import connect
 from wenji.core.errors import ConfigError, StartupError, WenjiError
 from wenji.observability.health import _is_startup_check_disabled, check_consistency
@@ -151,14 +153,6 @@ def _llm_markdown_renderer():
     return _LLM_MD_RENDERER
 
 
-_ALLOWED_LLM_BASE_URL_PREFIXES = (
-    "https://",
-    "http://localhost",
-    "http://127.0.0.1",
-    "http://100.",
-)
-
-
 def _highlight_in_html(html_text: str, query: str) -> str:
     """Wrap query terms in ``<mark>`` while staying outside HTML tags."""
     if not query:
@@ -200,44 +194,6 @@ def _plain_preview(text: str, n: int = 36) -> str:
     s = re.sub(r"^[#>*\-_`]+\s*", "", s)
     s = re.sub(r"[*_`]", "", s)
     return s[:n]
-
-
-def _llm_client_from_env() -> LLMClient | None:
-    """Build an LLMClient from WENJI_LLM_* env vars, or return None when unset.
-
-    *WENJI_LLM_BASE_URL* must start with one of ``_ALLOWED_LLM_BASE_URL_PREFIXES``
-    (HTTPS, localhost, 127.0.0.1, or RFC 1918).  Anything else is treated as
-    unset to prevent SSRF via env injection.
-    """
-    base_url = os.environ.get("WENJI_LLM_BASE_URL")
-    model = os.environ.get("WENJI_LLM_MODEL")
-    api_key = os.environ.get("WENJI_LLM_API_KEY")
-    if not (base_url and model and api_key):
-        return None
-    base_url = base_url.strip()
-    if not base_url.startswith(_ALLOWED_LLM_BASE_URL_PREFIXES):
-        logger.warning(
-            "WENJI_LLM_BASE_URL (%s) not in allowed prefixes; treating as unset",
-            base_url[:30],
-        )
-        return None
-    timeout = min(float(os.environ.get("WENJI_LLM_TIMEOUT", "10.0")), 30.0)
-    output_transform = None
-    if os.environ.get("WENJI_LLM_OUTPUT_S2TWP", "").strip().lower() in {"1", "true", "yes", "on"}:
-        # Force model output to Taiwan-standard Traditional Chinese. Opt-in
-        # because wenji is domain-neutral; some models occasionally slip into
-        # Simplified even when asked for Traditional.
-        from wenji.core.zh import to_traditional
-
-        output_transform = to_traditional
-    return LLMClient(
-        base_url=base_url,
-        model=model,
-        api_key=api_key,
-        timeout=timeout,
-        output_transform=output_transform,
-        extra_body=load_llm_extra_body_from_env(),
-    )
 
 
 def _axes_config_from_env() -> AxesConfig | None:
@@ -376,7 +332,7 @@ def create_app(
     state: dict[str, Any] = {
         "db_path": resolved_db_path,
         "searcher": searcher,
-        "llm_client": llm_client if llm_client is not None else _llm_client_from_env(),
+        "llm_client": llm_client if llm_client is not None else llm_from_env(),
         "axes_config": axes_config if axes_config is not None else _axes_config_from_env(),
         "entity_scorer": entity_scorer,
         "intent_classifier": intent_classifier,
@@ -949,11 +905,15 @@ def create_app(
             raise HTTPException(status_code=400, detail="'k' must be a positive integer")
         k_raw = min(k_raw, 50)
         filter_obj = _build_filter(body.get("filter"), demo_src=state["demo_source"])
-        agg = _get_aggregator()
-        try:
-            result = agg.topic_summary(tag, filter=filter_obj, k=k_raw)
-        finally:
-            agg.db.close()
+
+        def _run():
+            agg = _get_aggregator()
+            try:
+                return agg.topic_summary(tag, filter=filter_obj, k=k_raw)
+            finally:
+                agg.db.close()
+
+        result = await run_in_threadpool(_run)
         payload = asdict(result)
         payload["narrative_html"] = _render_narrative(result.narrative)
         # 讓前端能區分「部署未啟用 LLM」（恆常）與「LLM 這次失敗」（暫時）。
@@ -980,16 +940,24 @@ def create_app(
             raise HTTPException(status_code=400, detail="'axis' must be a string or null")
         history = _validate_history(body.get("history"))
         filter_obj = _build_filter(body.get("filter"), demo_src=state["demo_source"])
-        asker = _get_asker()
-        try:
-            # Asker retrieves via the shared Searcher (same connection), so the
-            # whole ask runs under the query lock. LLM latency inside the lock
-            # is acceptable for this deployment (single-tenant, /api/ask is
-            # low-traffic); revisit if ask traffic grows.
-            with _query_lock:
-                result = asker.ask(q, k=k_raw, axis=axis, filter=filter_obj, history=history)
-        finally:
-            asker.db.close()
+
+        # Off the event loop: both the lazy model load in _get_asker and the
+        # LLM call can take many seconds and would stall every other request.
+        def _run():
+            asker = _get_asker()
+            try:
+                return asker.ask(
+                    q,
+                    k=k_raw,
+                    axis=axis,
+                    filter=filter_obj,
+                    history=history,
+                    db_lock=_query_lock,
+                )
+            finally:
+                asker.db.close()
+
+        result = await run_in_threadpool(_run)
         payload = asdict(result)
         payload["narrative_html"] = _render_narrative(result.answer)
         return JSONResponse(payload)
@@ -1099,16 +1067,20 @@ def create_app(
         top_sources = min(top_sources, 20)
         per_source = min(per_source, 10)
         filter_obj = _build_filter(body.get("filter"), demo_src=state["demo_source"])
-        agg = _get_aggregator()
-        try:
-            result = agg.concept_perspectives(
-                concept,
-                filter=filter_obj,
-                top_sources=top_sources,
-                per_source=per_source,
-            )
-        finally:
-            agg.db.close()
+
+        def _run():
+            agg = _get_aggregator()
+            try:
+                return agg.concept_perspectives(
+                    concept,
+                    filter=filter_obj,
+                    top_sources=top_sources,
+                    per_source=per_source,
+                )
+            finally:
+                agg.db.close()
+
+        result = await run_in_threadpool(_run)
         payload = asdict(result)
         payload["narrative_html"] = _render_narrative(result.narrative)
         payload["consensus_html"] = [_render_narrative(c) for c in (result.consensus or [])]

@@ -19,14 +19,14 @@
 
 ## Phase 2 — 備援切換（D1、D2）
 
-- [ ] 2.1 新增 `tests/wenji/test_llm_failover.py`，用 `httpx.MockTransport` 與假時鐘寫失敗測試：D1 表格每個 `reason` 的分類與冷卻秒數；`retry-after` 的 30 與 3600 邊界及無法解析的值
-- [ ] 2.2 `aggregate/llm.py`：`LLMClientError` 加 `reason`、`retry_after`；`chat` 與 `chat_stream` 依 D1 表格設定，狀態碼與 `retry-after` 取自 `httpx.HTTPStatusError.response`；訊息中的 Bearer 遮蔽保留
-- [ ] 2.3 失敗測試：主力失敗改用備援；冷卻中的排後面但仍會嘗試；兩家都失敗時拋出最後的例外；第一段文字前失敗會切換、之後失敗不切換；成功後清除冷卻
-- [ ] 2.4 `aggregate/llm.py` 新增 `FallbackLLMClient(providers: list[tuple[str, LLMClient]], clock=time.monotonic)`，提供 `chat`、`chat_stream`、`status`
-- [ ] 2.5 新增 `aggregate/provider.py`：移入 `_llm_client_from_env` 與 `_ALLOWED_LLM_BASE_URL_PREFIXES`，加上變數前綴參數（預設 `"WENJI_LLM_"`，既有的無參數呼叫不變）；新增 `llm_from_env()`，讀取主力與備援並回傳 `FallbackLLMClient` 或 `None`。`config/llm.py` 的 `load_llm_extra_body_from_env` 加上變數名稱參數，預設值不變。`web/app.py` 匯入 `_llm_client_from_env`，`state["llm_client"]` 改用 `llm_from_env()`
-- [ ] 2.6 測試：未設備援時只有一個 provider；備援變數不完整時記 warning 且不含變數值；備援網址不在允許清單時忽略；只設備援時回 `None`；`WENJI_LLM_FALLBACK_EXTRA_BODY` 只影響備援的請求
-- [ ] 2.7 `Asker.ask` 增加 `db_lock` 參數，LLM 呼叫移到鎖外；`POST /api/ask` 改傳 `_query_lock`，並與兩個彙整端點一起改以 `run_in_threadpool` 執行同步工作，`_get_asker()` 也包含在內。並行測試以真實 uvicorn 執行（`TestClient` 測不出 event loop 被卡住）：`/api/ask` 與 `/api/aggregate/concept` 的 LLM 阻塞期間，`/api/search` 都能在 2 秒內完成。先確認此測試在舊程式上會失敗
-- [ ] 2.8 Gate
+- [x] 2.1 新增 `tests/wenji/test_llm_failover.py`，用 `httpx.MockTransport` 與假時鐘寫失敗測試：D1 表格每個 `reason` 的分類與冷卻秒數；`retry-after` 的 30 與 3600 邊界及無法解析的值
+- [x] 2.2 `aggregate/llm.py`：`LLMClientError` 加 `reason`、`retry_after`；`chat` 與 `chat_stream` 依 D1 表格設定，狀態碼與 `retry-after` 取自 `httpx.HTTPStatusError.response`；訊息中的 Bearer 遮蔽保留
+- [x] 2.3 失敗測試：主力失敗改用備援；冷卻中的排後面但仍會嘗試；兩家都失敗時拋出最後的例外；第一段文字前失敗會切換、之後失敗不切換；成功後清除冷卻
+- [x] 2.4 `aggregate/llm.py` 新增 `FallbackLLMClient(providers: list[tuple[str, LLMClient]], clock=time.monotonic)`，提供 `chat`、`chat_stream`、`status`
+- [x] 2.5 新增 `aggregate/provider.py`：移入 `_llm_client_from_env` 與 `_ALLOWED_LLM_BASE_URL_PREFIXES`，加上變數前綴參數（預設 `"WENJI_LLM_"`，既有的無參數呼叫不變）；新增 `llm_from_env()`，讀取主力與備援並回傳 `FallbackLLMClient` 或 `None`。`config/llm.py` 的 `load_llm_extra_body_from_env` 加上變數名稱參數，預設值不變。`web/app.py` 匯入 `_llm_client_from_env`，`state["llm_client"]` 改用 `llm_from_env()`
+- [x] 2.6 測試：未設備援時只有一個 provider；備援變數不完整時記 warning 且不含變數值；備援網址不在允許清單時忽略；只設備援時回 `None`；`WENJI_LLM_FALLBACK_EXTRA_BODY` 只影響備援的請求
+- [x] 2.7 `Asker.ask` 增加 `db_lock` 參數，LLM 呼叫移到鎖外；`POST /api/ask` 改傳 `_query_lock`，並與兩個彙整端點一起改以 `run_in_threadpool` 執行同步工作，`_get_asker()` 也包含在內。並行測試以真實 uvicorn 執行（`TestClient` 測不出 event loop 被卡住）：`/api/ask` 與 `/api/aggregate/concept` 的 LLM 阻塞期間，`/api/search` 都能在 2 秒內完成。先確認此測試在舊程式上會失敗
+- [x] 2.8 Gate
 
 ## Phase 3 — 失效可見（D3）
 

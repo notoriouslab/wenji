@@ -424,11 +424,20 @@ class Asker:
         axis: str | None = None,
         filter: Filter | None = None,
         history: list[dict[str, Any]] | None = None,
+        db_lock: AbstractContextManager[Any] | None = None,
     ) -> Answer:
+        """Answer a question from the corpus.
+
+        ``db_lock`` is held only around database work, never during an LLM
+        call (same contract as :meth:`ask_stream`).
+        """
+        lock = db_lock if db_lock is not None else nullcontext()
+
         # Keyed on the turns, not the rewrite, so a repeat question costs no LLM
         # call at all (rate limits are a real constraint on the deployments).
         key = self._cache_key(query, k, axis, filter, history)
-        cached = cache_get(self.db, key)
+        with lock:
+            cached = cache_get(self.db, key)
         if cached is not None:
             return _answer_from_dict(cached)
 
@@ -437,11 +446,12 @@ class Asker:
         # composed against the user's own wording.
         retrieval_query = self._rewrite_for_retrieval(query, history) if history else query
 
-        raw = self._retrieve(retrieval_query, k=k, axis=axis, filter=filter)
-        retrieval = self._to_source_refs(raw)
-        # Citations carry the clause text the prompt is grounded on, so they are
-        # built first and handed to _compose_prompt (SourceRef has no chunk text).
-        citations = self._build_citations(retrieval_query, retrieval)
+        with lock:
+            raw = self._retrieve(retrieval_query, k=k, axis=axis, filter=filter)
+            retrieval = self._to_source_refs(raw)
+            # Citations carry the clause text the prompt is grounded on, so they
+            # are built first and handed to _compose_prompt (SourceRef has none).
+            citations = self._build_citations(retrieval_query, retrieval)
 
         answer_text: str | None = None
         llm_failed = False
@@ -468,7 +478,8 @@ class Asker:
         # for a month. Retrieval-only results (no LLM call attempted) are stable
         # and still cached.
         if not llm_failed:
-            cache_put(self.db, key, _answer_to_dict(answer))
+            with lock:
+                cache_put(self.db, key, _answer_to_dict(answer))
         return answer
 
     def ask_stream(

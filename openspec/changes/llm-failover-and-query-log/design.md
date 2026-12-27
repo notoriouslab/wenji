@@ -32,7 +32,7 @@
 `WENJI_LLM_FALLBACK_BASE_URL`、`WENJI_LLM_FALLBACK_API_KEY`、`WENJI_LLM_FALLBACK_MODEL`、`WENJI_LLM_FALLBACK_EXTRA_BODY`。
 讀取環境變數與建立客戶端的程式放在新模組 `src/wenji/aggregate/provider.py`，由網站與 `wenji doctor` 共用，CLI 不需要匯入網站模組。`_ALLOWED_LLM_BASE_URL_PREFIXES` 一併移入。`web/app.py` 保留 `_llm_client_from_env` 這個名稱（由新模組匯入），既有測試不用改。
 
-`WENJI_LLM_TIMEOUT` 與輸出轉繁設定（`WENJI_LLM_OUTPUT_ZH`、`WENJI_LLM_OUTPUT_S2TWP`）由兩家共用，都只在 `provider.py` 讀取。備援的 base URL 套用與主力相同的 `_ALLOWED_LLM_BASE_URL_PREFIXES` 檢查。三個必要變數只設了一部分時，記一筆列出缺少變數名稱的 warning，並視為沒有備援。只設備援、沒設主力時，視為 LLM 未設定。
+`WENJI_LLM_TIMEOUT` 與輸出轉繁設定（`WENJI_LLM_OUTPUT_ZH`、`WENJI_LLM_OUTPUT_S2TWP`）由兩家共用，都只在 `provider.py` 讀取。必要變數會去除前後空白，只有空白視為未設定。備援的 base URL 套用與主力相同的 `_ALLOWED_LLM_BASE_URL_PREFIXES` 檢查。三個必要變數只設了一部分時，記一筆列出缺少變數名稱的 warning，並視為沒有備援。只設備援、沒設主力時，視為 LLM 未設定。
 
 `LLMClientError` 新增兩個屬性：`reason: str`（預設 `"error"`）與 `retry_after: float | None`（預設 `None`）。`LLMClient` 捕捉 `httpx.HTTPStatusError` 時，從 `exc.response` 讀取狀態碼與 `retry-after` 標頭；無法解析成秒數時設為 `None`。預設值與上下限由 `FallbackLLMClient` 套用。
 
@@ -56,6 +56,10 @@
 4. 全部失敗時，拋出最後一次的 `LLMClientError`。
 5. 成功一次就清除該供應商的冷卻。
 6. 冷卻與狀態以一個 `threading.Lock` 保護；等待網路回應時不持有該鎖。
+
+供應商實測（2026-12-27）：Cloudflare 對已停用的模型回 410、金鑰錯誤回 401，對不存在的模型名稱回 400；Groq 分別回 404 與 401。因此模型名稱打錯時，Cloudflare 的 `reason` 是 `rejected`，仍會切換但不冷卻。
+
+備援被限流時（Groq 約 0.4 秒內回 429）不等待重試：`retry-after` 約 22–41 秒，使用者等不了這麼久。此時回傳引用條文、`answer` 為 null，與單一供應商失敗時相同。
 
 ### D2：等待 LLM 不擋住其他請求
 
@@ -198,7 +202,7 @@
 
 | # | 風險 | 對策 |
 |---|------|------|
-| R1 | 提示詞變長，免費額度可服務的題數下降：依 Phase 1 的 15 題實測用量，Cloudflare 每題 29.0 → 41.6 neurons，每日約 340 → 240 題；Groq 每題 4,123 tokens，每日約 49 題，且每分鐘 8K tokens 只夠約 2 題 | 教學寫明；以供應商回傳的 `usage` 實測後更新文件（task 6.5） |
+| R1 | 提示詞變長，免費額度可服務的題數下降：依 Phase 1 的 15 題實測用量，Cloudflare 每題 29.0 → 41.6 neurons，每日約 340 → 240 題；Groq 每題 4,123 tokens，每日約 49 題；實測每分鐘上限為 7,000 個輸入 tokens，只夠 1–2 題 | 教學寫明；以供應商回傳的 `usage` 實測後更新文件（task 6.5） |
 | R2 | 提示詞變長使原本答對的題目變差 | G4 前後對照：同一批題目、同一模型；任一題由對變錯就不採用（task 1.7） |
 | R3 | 非串流請求最長約等 60 秒，追問約 120 秒；串流沒有總時長上限 | 冷卻機制讓後續請求直接走可用的一家；D2 確保不擋搜尋 |
 | R4 | 使用者在問題中輸入個資 | 頁面告知、500 字上限、90 天刪除、檔案 0600；教學提醒管理者 |
