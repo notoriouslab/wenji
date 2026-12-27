@@ -148,7 +148,7 @@ The three Searcher entry points (web app factory, `wenji search` in-process fall
 ---
 ### Requirement: `/api/ask` citations carry the source text that grounded the answer
 
-Each citation object returned by `POST /api/ask` SHALL include `chunk_texts`: an ordered list of the `chunk_text_raw` values (markdown-stripped) for the top-3 chunks of that article as ranked by `bm25()` under `build_fts_query_or`, plus `chunk_indexes` listing their indexes in the same order. `chunk_index` SHALL remain present and SHALL equal the first entry of `chunk_indexes`. When no chunk matches, `chunk_texts` SHALL be an empty list and `chunk_index` SHALL be `0`. Both new fields SHALL declare list defaults so that cached answers serialised before this change deserialise without error.
+Each citation object returned by `POST /api/ask` SHALL include `chunk_texts`: an ordered list of the `chunk_text_raw` values (markdown-stripped) that ground the answer. The top-3 chunks of that article as ranked by `bm25()` under `build_fts_query_or` SHALL come first in rank order, followed by any additional chunks supplied to the LLM in document order. It SHALL also include `chunk_indexes` listing the chunk indexes in the same order. `chunk_index` SHALL remain present and SHALL equal the first entry of `chunk_indexes`. When no chunk matches, `chunk_texts` SHALL be an empty list and `chunk_index` SHALL be `0`. Both new fields SHALL declare list defaults so that cached answers serialised before this change deserialise without error. Each citation SHALL also include `matched_chunk_count`, the number of leading `chunk_texts` entries that matched the question; the web UI SHALL present only those as the cited clause.
 
 #### Scenario: citation points at the clause that contains the answer
 
@@ -163,7 +163,7 @@ Each citation object returned by `POST /api/ask` SHALL include `chunk_texts`: an
 ---
 ### Requirement: `/api/ask` accepts caller-held conversation history
 
-`POST /api/ask` SHALL accept an optional `history` field: a list of `{role, content}` objects where `role` is `"user"` or `"assistant"`. When `history` is non-empty, the server SHALL first call the LLM with the rewrite prompt to condense history plus the new question into one self-contained retrieval query, use that query for retrieval only, and SHALL NOT include the rewritten text in the response `answer`. When the rewrite call fails, the server SHALL fall back to concatenating the last user turn with the new question and SHALL still answer. The conversation turns SHALL be part of the answer cache key. The key SHALL NOT depend on the rewritten query, so that a cache hit costs no LLM call at all. Single-turn requests SHALL produce the same key as before this change.
+`POST /api/ask` SHALL accept an optional `history` field: a list of `{role, content}` objects where `role` is `"user"` or `"assistant"`. When `history` is non-empty, the server SHALL first call the LLM with the rewrite prompt to condense history plus the new question into one self-contained retrieval query, use that query for retrieval only, and SHALL NOT include the rewritten text in the response `answer`. When the rewrite call fails, the server SHALL fall back to concatenating the last user turn with the new question and SHALL still answer. The conversation turns SHALL be part of the answer cache key. The key SHALL NOT depend on the rewritten query, so that a cache hit costs no LLM call at all. The key SHALL include a prompt revision number, so that answers produced under an earlier prompt shape are not replayed.
 
 #### Scenario: follow-up with elided subject retrieves the right document
 
@@ -184,6 +184,11 @@ Each citation object returned by `POST /api/ask` SHALL include `chunk_texts`: an
 
 - **WHEN** `POST /api/ask` is called without `history`
 - **THEN** no rewrite call is made and behaviour matches the single-turn path
+
+#### Scenario: prompt change invalidates earlier answers
+
+- **WHEN** a question was cached under an earlier prompt revision and is asked again
+- **THEN** a new answer is generated
 
 ---
 ### Requirement: Streaming ask endpoint

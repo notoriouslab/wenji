@@ -1,4 +1,10 @@
-## ADDED Requirements
+# llm-failover Specification
+
+## Purpose
+
+Keep `/ask` and the aggregate endpoints useful when an LLM provider fails: hand over to a backup, keep search responsive, report provider health, and keep output in Traditional Chinese.
+
+## Requirements
 
 ### Requirement: A backup LLM provider takes over when the primary fails
 
@@ -88,3 +94,8 @@ Once a streamed answer has produced text, a later failure SHALL end the stream w
 
 - **WHEN** the mode is `tw` and the model returns `这些来源规范`
 - **THEN** the output is `這些來源規範`
+
+#### Scenario: conversion package is missing
+
+- **WHEN** output conversion is enabled but its optional package is not installed
+- **THEN** the provider failure reason is `output_conversion`, and the ask response still returns its citations with `answer` null
