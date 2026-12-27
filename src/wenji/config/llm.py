@@ -11,6 +11,7 @@ Recognised env vars:
 | ``WENJI_LLM_API_KEY`` | shared | API key | unset |
 | ``WENJI_LLM_MODEL`` | shared | model name | unset |
 | ``WENJI_LLM_TIMEOUT`` | shared | per-request timeout (seconds) | ``10.0`` |
+| ``WENJI_LLM_EXTRA_BODY`` | shared | JSON object merged into each request body | unset |
 
 When ``LLMConfig.enabled`` is ``False`` (any of base_url / api_key / model
 unset), the aggregator SHALL NOT be instantiated. This
@@ -19,8 +20,13 @@ preserves the v0.3.1 default-disabled behaviour.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -31,6 +37,7 @@ class LLMConfig:
     api_key: str | None
     model: str | None
     timeout: float = 10.0
+    extra_body: dict[str, Any] = field(default_factory=dict, hash=False)
 
     @property
     def enabled(self) -> bool:
@@ -47,6 +54,24 @@ class LLMConfig:
         if not self.model:
             missing.append("WENJI_LLM_MODEL")
         return missing
+
+
+def load_llm_extra_body_from_env() -> dict[str, Any]:
+    """Parse ``WENJI_LLM_EXTRA_BODY``; anything but a JSON object is ignored.
+
+    The value itself is not logged, since operators may put credentials in it.
+    """
+    raw = os.environ.get("WENJI_LLM_EXTRA_BODY", "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        logger.warning("WENJI_LLM_EXTRA_BODY is not a JSON object; ignoring it")
+        return {}
+    return parsed
 
 
 def load_llm_config_from_env() -> LLMConfig:
@@ -70,4 +95,5 @@ def load_llm_config_from_env() -> LLMConfig:
         api_key=api_key,
         model=model,
         timeout=timeout,
+        extra_body=load_llm_extra_body_from_env(),
     )
