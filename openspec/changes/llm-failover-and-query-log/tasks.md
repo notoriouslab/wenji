@@ -48,11 +48,11 @@
 
 ## Phase 5 — 轉繁模式（D6）與教學（D7）
 
-- [ ] 5.1 失敗測試：`tw` 模式下「證明文件」「申請程序」「台北」不變、「这些来源规范」變「這些來源規範」；`twp` 與舊變數結果相同；兩個變數並存時的優先順序；主力與備援都有轉換；無效值記 warning 並改看舊變數
-- [ ] 5.2 `core/zh.py` 新增 `to_traditional_keep_wording`（`s2tw` 並保留「台」），`to_traditional` 不變；`aggregate/provider.py` 讀取 `WENJI_LLM_OUTPUT_ZH`，並套用到主力與備援
-- [ ] 5.3 撰寫 `docs/llm-providers.md`，涵蓋 D7 列出的六項內容；`README.md` 加一行連結；更新 `.env.example`
-- [ ] 5.4 照教學從頭操作一次：全新虛擬環境、只複製文件中的指令，直到 `wenji doctor --llm` 顯示兩家成功。若某家回 `rate_limited`，依冷卻時間等待後重試一次；其他失敗視為教學有誤，修正後重做
-- [ ] 5.5 Gate
+- [x] 5.1 失敗測試：`tw` 模式下「證明文件」「申請程序」「台北」不變、「这些来源规范」變「這些來源規範」；`twp` 與舊變數結果相同；兩個變數並存時的優先順序；主力與備援都有轉換；無效值記 warning 並改看舊變數
+- [x] 5.2 `core/zh.py` 新增 `to_traditional_keep_wording`（`s2tw` 並保留「台」），`to_traditional` 不變；`aggregate/provider.py` 讀取 `WENJI_LLM_OUTPUT_ZH`，並套用到主力與備援
+- [x] 5.3 撰寫 `docs/llm-providers.md`，涵蓋 D7 列出的六項內容；`README.md` 加一行連結；更新 `.env.example`
+- [x] 5.4 照教學從頭操作一次：全新虛擬環境、只複製文件中的指令，直到 `wenji doctor --llm` 顯示兩家成功。若某家回 `rate_limited`，依冷卻時間等待後重試一次；其他失敗視為教學有誤，修正後重做
+- [x] 5.5 Gate
 
 ## Phase 6 — 發版與驗收
 

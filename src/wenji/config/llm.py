@@ -12,6 +12,7 @@ Recognised env vars:
 | ``WENJI_LLM_MODEL`` | shared | model name | unset |
 | ``WENJI_LLM_TIMEOUT`` | shared | per-request timeout (seconds) | ``10.0`` |
 | ``WENJI_LLM_EXTRA_BODY`` | shared | JSON object merged into each request body | unset |
+| ``WENJI_LLM_OUTPUT_ZH`` | shared | ``tw`` or ``twp`` output conversion (see :mod:`wenji.core.zh`) | unset |
 | ``WENJI_LLM_FALLBACK_{BASE_URL,API_KEY,MODEL,EXTRA_BODY}`` | backup | same meanings, for the backup provider (see :mod:`wenji.aggregate.provider`) | unset |
 
 When ``LLMConfig.enabled`` is ``False`` (any of base_url / api_key / model

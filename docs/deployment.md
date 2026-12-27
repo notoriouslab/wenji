@@ -72,7 +72,9 @@ wenji doctor --db wenji.db
 Validates db consistency (cross-table sanity + sample FTS MATCH) and reports
 the recorded build environment (onnxruntime / numpy versions — cross-version
 vectors degrade retrieval silently). Exit 1 means an inconsistent db;
-`wenji serve` will refuse to bind. For non-Chinese corpora override the
+`wenji serve` will refuse to bind. Add `--llm` to also call each configured
+LLM provider once (setup walkthrough, in Chinese:
+[llm-providers.md](llm-providers.md)). For non-Chinese corpora override the
 sample keywords: `--sample-keywords k1,k2,k3`.
 
 ## Search tuning: `WENJI_CONFIG`
