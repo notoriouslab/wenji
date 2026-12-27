@@ -56,3 +56,6 @@ coverage.xml
 openspec/.vector-search.db*
 .gstack/
 .claude/worktrees/
+
+# Local working notes (may contain private corpus text)
+/notes/
