@@ -48,6 +48,7 @@ from wenji.aggregate.llm import LLMClient
 from wenji.ask import MAX_HISTORY_TURNS, Asker
 from wenji.browse.tag import TagBrowser
 from wenji.classify.axes_loader import UNCLASSIFIED, AxesConfig, load_axes_config
+from wenji.config.llm import load_llm_extra_body_from_env
 from wenji.core.db import connect
 from wenji.core.errors import ConfigError, StartupError, WenjiError
 from wenji.observability.health import _is_startup_check_disabled, check_consistency
@@ -235,6 +236,7 @@ def _llm_client_from_env() -> LLMClient | None:
         api_key=api_key,
         timeout=timeout,
         output_transform=output_transform,
+        extra_body=load_llm_extra_body_from_env(),
     )
 
 

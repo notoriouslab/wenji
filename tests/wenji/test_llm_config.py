@@ -16,6 +16,7 @@ def clean_env(monkeypatch):
         "WENJI_LLM_API_KEY",
         "WENJI_LLM_MODEL",
         "WENJI_LLM_TIMEOUT",
+        "WENJI_LLM_EXTRA_BODY",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -87,3 +88,26 @@ def test_dataclass_frozen():
     cfg = LLMConfig(base_url="u", api_key="k", model="m")
     with pytest.raises(dataclasses.FrozenInstanceError):
         cfg.timeout = 5.0  # frozen dataclass; type: ignore
+
+
+def test_extra_body_parsed_from_json(monkeypatch):
+    monkeypatch.setenv(
+        "WENJI_LLM_EXTRA_BODY", '{"chat_template_kwargs": {"enable_thinking": false}}'
+    )
+    cfg = load_llm_config_from_env()
+    assert cfg.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
+@pytest.mark.parametrize("raw", ["{not json secret-value", '["secret-value"]', '"secret-value"'])
+def test_extra_body_invalid_is_ignored_without_logging_value(monkeypatch, caplog, raw):
+    monkeypatch.setenv("WENJI_LLM_EXTRA_BODY", raw)
+    assert load_llm_config_from_env().extra_body == {}
+    assert "WENJI_LLM_EXTRA_BODY" in caplog.text
+    assert "secret-value" not in caplog.text
+
+
+@pytest.mark.parametrize("raw", ["", "  "])
+def test_extra_body_blank_is_silent(monkeypatch, caplog, raw):
+    monkeypatch.setenv("WENJI_LLM_EXTRA_BODY", raw)
+    assert load_llm_config_from_env().extra_body == {}
+    assert caplog.text == ""

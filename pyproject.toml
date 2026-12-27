@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wenji"
-version = "0.6.2"
+version = "0.6.3"
 description = "Generic Chinese markdown RAG framework: hybrid BM25 + vector search, axis-aware classification, jitter-aware eval."
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -26,7 +26,7 @@ dependencies = [
     "jieba>=0.42",
     "numpy>=1.24",
     "onnxruntime>=1.17",
-    "tokenizers>=0.19",
+    "tokenizers>=0.19,<2",
     "huggingface-hub>=0.20",
     "typer>=0.12",
     "fastapi>=0.110",

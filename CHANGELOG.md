@@ -5,6 +5,19 @@ All notable changes to **wenji** will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] — 2026-12-27
+
+### Added
+
+- `WENJI_LLM_EXTRA_BODY`: a JSON object merged into every LLM request, for
+  provider-specific switches such as turning off a model's reasoning phase.
+
+### Fixed
+
+- Support `tokenizers` 1.x. Fresh installs resolved to 1.0, whose new API
+  broke indexing and search. 0.19+ still works, and existing indexes do not
+  need a rebuild.
+
 ## [0.6.2] — 2026-07-31
 
 ### Added

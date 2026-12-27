@@ -100,3 +100,50 @@ def test_encode_batch_full_inference_with_mocked_runtime(tmp_path, monkeypatch):
     # L2-normalised
     norms = np.linalg.norm(out, axis=1)
     assert np.allclose(norms, 1.0, atol=1e-5)
+
+
+def test_installed_tokenizers_truncates_and_pads(tmp_path, monkeypatch):
+    """Runs the installed ``tokenizers`` for real; only ONNX is faked.
+
+    The mocked test above cannot notice an upstream API change, which is how
+    tokenizers 1.0 broke fresh installs. CI runs this against 0.x and 1.x.
+    """
+    import json
+
+    import numpy as np
+    import onnxruntime
+
+    vocab = {"[PAD]": 0, "a": 1, "b": 2, "c": 3, "[UNK]": 4}
+    spec = {
+        "version": "1.0",
+        "truncation": None,
+        "padding": None,
+        "added_tokens": [],
+        "normalizer": None,
+        "pre_tokenizer": {"type": "Whitespace"},
+        "post_processor": None,
+        "decoder": None,
+        "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "[UNK]"},
+    }
+    (tmp_path / "tokenizer.json").write_text(json.dumps(spec), encoding="utf-8")
+    (tmp_path / "model.onnx").write_bytes(b"")
+
+    feeds = []
+
+    class _Input:
+        def __init__(self, name):
+            self.name = name
+
+    class _Sess:
+        def get_inputs(self):
+            return [_Input("input_ids"), _Input("attention_mask")]
+
+        def run(self, _, feed):
+            feeds.append(feed)
+            return [np.ones((*feed["input_ids"].shape, 1024), dtype=np.float32)]
+
+    monkeypatch.setattr(onnxruntime, "InferenceSession", lambda *a, **kw: _Sess())
+
+    Embedder(model_dir=tmp_path, max_length=3).encode_batch(["a b c a", "b"])
+    assert feeds[0]["input_ids"].tolist() == [[1, 2, 3], [2, 0, 0]]
+    assert feeds[0]["attention_mask"].tolist() == [[1, 1, 1], [1, 0, 0]]

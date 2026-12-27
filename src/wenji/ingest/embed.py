@@ -80,8 +80,17 @@ class Embedder:
 
         try:
             tokenizer = Tokenizer.from_file(str(tokenizer_path))
-            tokenizer.enable_truncation(max_length=self.max_length)
-            tokenizer.enable_padding()
+            if hasattr(tokenizer, "compile"):
+                # tokenizers >= 1.0: settings live on the editable spec and
+                # encoding on the object compile() returns, so set them first.
+                from tokenizers import Padding, Truncation
+
+                tokenizer.truncation = Truncation(max_length=self.max_length)
+                tokenizer.padding = Padding()
+                tokenizer = tokenizer.compile()
+            else:
+                tokenizer.enable_truncation(max_length=self.max_length)
+                tokenizer.enable_padding()
             self._tokenizer = tokenizer
         except Exception as exc:
             raise WenjiError(f"failed to load tokenizer {tokenizer_path}: {exc}") from exc

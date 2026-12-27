@@ -47,6 +47,22 @@ commit). Do **not** `export WENJI_LLM_API_KEY=...` in `~/.zshrc` or pass
 `-e WENJI_LLM_API_KEY=...` to docker — both are visible in process listings.
 `.gitignore` already covers `.env` and `.env.*`.
 
+## Provider-specific request fields: `WENJI_LLM_EXTRA_BODY`
+
+A JSON object merged into every chat request. The usual reason to set it is
+to turn off a reasoning model's thinking phase, which can add tens of seconds
+before the first visible token. The switch differs by provider; for Gemma 4 on
+Cloudflare Workers AI:
+
+```bash
+WENJI_LLM_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1
+WENJI_LLM_MODEL=@cf/google/gemma-4-26b-a4b-it
+WENJI_LLM_EXTRA_BODY='{"chat_template_kwargs": {"enable_thinking": false}}'
+```
+
+`model`, `messages` and `stream` cannot be overridden. A value that is not a
+JSON object is ignored with a warning in the log.
+
 ## Pre-flight: `wenji doctor`
 
 ```bash

@@ -13,6 +13,7 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 
@@ -31,6 +32,10 @@ class LLMClient:
     #: Kept generic (a plain callable) so the client stays domain-neutral; the
     #: web layer wires Traditional-Chinese conversion here when configured.
     output_transform: Callable[[str], str] | None = field(default=None, repr=False)
+    #: Provider-specific request fields merged into every request body (e.g. a
+    #: switch that turns a model's reasoning phase off). ``model``,
+    #: ``messages`` and ``stream`` always come from the client.
+    extra_body: dict[str, Any] = field(default_factory=dict, repr=False)
     _transport: httpx.BaseTransport | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -39,13 +44,18 @@ class LLMClient:
     def _transform(self, text: str) -> str:
         return self.output_transform(text) if self.output_transform else text
 
+    def _request_body(self, messages: list[dict], *, stream: bool) -> dict[str, Any]:
+        body: dict[str, Any] = {"temperature": 0.1, **self.extra_body}
+        body.pop("stream", None)
+        body["model"] = self.model
+        body["messages"] = messages
+        if stream:
+            body["stream"] = True
+        return body
+
     def chat(self, messages: list[dict]) -> str:
         url = self.base_url.rstrip("/") + "/chat/completions"
-        body = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": 0.1,
-        }
+        body = self._request_body(messages, stream=False)
         headers = {"Authorization": f"Bearer {self.api_key}"}
         try:
             with httpx.Client(transport=self._transport, timeout=self.timeout) as client:
@@ -75,12 +85,7 @@ class LLMClient:
         skipped rather than aborting a stream that is otherwise fine.
         """
         url = self.base_url.rstrip("/") + "/chat/completions"
-        body = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": 0.1,
-            "stream": True,
-        }
+        body = self._request_body(messages, stream=True)
         headers = {"Authorization": f"Bearer {self.api_key}"}
         produced = False
         try:
