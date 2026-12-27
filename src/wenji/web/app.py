@@ -570,11 +570,23 @@ def create_app(
             return None
         return _llm_markdown_renderer().render(narrative)
 
+    def _llm_health() -> dict[str, Any]:
+        """LLM state remembered from past calls; never calls a provider.
+
+        ``/healthz`` skips the API key, so only roles and reasons appear.
+        """
+        client = state["llm_client"]
+        health: dict[str, Any] = {"configured": client is not None, "active": None, "providers": []}
+        if hasattr(client, "status"):
+            health.update(client.status())
+        return health
+
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
         return {
             "status": "ok",
             "searcher_ready": state["searcher"] is not None,
+            "llm": _llm_health(),
         }
 
     @app.get("/robots.txt", response_class=PlainTextResponse)

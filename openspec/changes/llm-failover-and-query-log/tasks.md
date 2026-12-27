@@ -30,10 +30,10 @@
 
 ## Phase 3 — 失效可見（D3）
 
-- [ ] 3.1 `/healthz` 加入 `llm` 區塊；測試四種情況：未設定、正常、主力冷卻中、注入的客戶端沒有 `status()`
-- [ ] 3.2 測試：`/healthz` 回應不含 base URL、模型名稱、金鑰；`status` 在兩家都失敗時仍為 `"ok"`
-- [ ] 3.3 `cli/doctor.py` 加 `--llm`，使用 `aggregate/provider.py`；測試：全部成功 exit 0、一家失敗 exit 1、未設定時 exit code 不變、不加旗標時不發出網路請求
-- [ ] 3.4 Gate
+- [x] 3.1 `/healthz` 加入 `llm` 區塊；測試四種情況：未設定、正常、主力冷卻中、注入的客戶端沒有 `status()`
+- [x] 3.2 測試：`/healthz` 回應不含 base URL、模型名稱、金鑰；`status` 在兩家都失敗時仍為 `"ok"`
+- [x] 3.3 `cli/doctor.py` 加 `--llm`，使用 `aggregate/provider.py`；測試：全部成功 exit 0、一家失敗 exit 1、未設定時 exit code 不變、不加旗標時不發出網路請求
+- [x] 3.4 Gate
 
 ## Phase 4 — 查詢紀錄（D4）
 
