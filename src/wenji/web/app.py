@@ -24,11 +24,13 @@ import os
 import re
 import sqlite3
 import threading
+from collections.abc import Generator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
@@ -40,18 +42,21 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.status import HTTP_401_UNAUTHORIZED
 
 from wenji.aggregate import Aggregator, Filter
 from wenji.aggregate.llm import LLMClient
+from wenji.aggregate.provider import _llm_client_from_env as _llm_client_from_env
+from wenji.aggregate.provider import llm_from_env
 from wenji.ask import MAX_HISTORY_TURNS, Asker
 from wenji.browse.tag import TagBrowser
 from wenji.classify.axes_loader import UNCLASSIFIED, AxesConfig, load_axes_config
-from wenji.config.llm import load_llm_extra_body_from_env
 from wenji.core.db import connect
 from wenji.core.errors import ConfigError, StartupError, WenjiError
 from wenji.observability.health import _is_startup_check_disabled, check_consistency
+from wenji.observability.query_log import ask_outcome, load_query_log_from_env, search_outcome
 from wenji.search import Searcher
 from wenji.web.branding import load_branding_from_env, load_cors_origins_from_env
 
@@ -151,14 +156,6 @@ def _llm_markdown_renderer():
     return _LLM_MD_RENDERER
 
 
-_ALLOWED_LLM_BASE_URL_PREFIXES = (
-    "https://",
-    "http://localhost",
-    "http://127.0.0.1",
-    "http://100.",
-)
-
-
 def _highlight_in_html(html_text: str, query: str) -> str:
     """Wrap query terms in ``<mark>`` while staying outside HTML tags."""
     if not query:
@@ -202,42 +199,26 @@ def _plain_preview(text: str, n: int = 36) -> str:
     return s[:n]
 
 
-def _llm_client_from_env() -> LLMClient | None:
-    """Build an LLMClient from WENJI_LLM_* env vars, or return None when unset.
+class _EventStreamResponse(StreamingResponse):
+    """SSE response that closes its generator as soon as the client is gone.
 
-    *WENJI_LLM_BASE_URL* must start with one of ``_ALLOWED_LLM_BASE_URL_PREFIXES``
-    (HTTPS, localhost, 127.0.0.1, or RFC 1918).  Anything else is treated as
-    unset to prevent SSRF via env injection.
+    Starlette leaves an abandoned sync generator to garbage collection, which
+    can delay its ``finally`` block (database close, query log) indefinitely.
     """
-    base_url = os.environ.get("WENJI_LLM_BASE_URL")
-    model = os.environ.get("WENJI_LLM_MODEL")
-    api_key = os.environ.get("WENJI_LLM_API_KEY")
-    if not (base_url and model and api_key):
-        return None
-    base_url = base_url.strip()
-    if not base_url.startswith(_ALLOWED_LLM_BASE_URL_PREFIXES):
-        logger.warning(
-            "WENJI_LLM_BASE_URL (%s) not in allowed prefixes; treating as unset",
-            base_url[:30],
-        )
-        return None
-    timeout = min(float(os.environ.get("WENJI_LLM_TIMEOUT", "10.0")), 30.0)
-    output_transform = None
-    if os.environ.get("WENJI_LLM_OUTPUT_S2TWP", "").strip().lower() in {"1", "true", "yes", "on"}:
-        # Force model output to Taiwan-standard Traditional Chinese. Opt-in
-        # because wenji is domain-neutral; some models occasionally slip into
-        # Simplified even when asked for Traditional.
-        from wenji.core.zh import to_traditional
 
-        output_transform = to_traditional
-    return LLMClient(
-        base_url=base_url,
-        model=model,
-        api_key=api_key,
-        timeout=timeout,
-        output_transform=output_transform,
-        extra_body=load_llm_extra_body_from_env(),
-    )
+    media_type = "text/event-stream"
+
+    def __init__(self, events: Generator[str, None, None], **kwargs: Any) -> None:
+        super().__init__(events, **kwargs)
+        self._events = events
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Shielded: a disconnect may have cancelled the current task.
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(self._events.close)
 
 
 def _axes_config_from_env() -> AxesConfig | None:
@@ -373,10 +354,18 @@ def create_app(
     templates.env.globals["ask_placeholder"] = web_cfg.ask_placeholder
     templates.env.globals["ask_examples"] = web_cfg.ask_examples
 
+    query_log = load_query_log_from_env(resolved_db_path)
+    templates.env.globals["query_log_days"] = query_log.days if query_log else None
+
+    def _log_search(q: str, results: list[dict[str, Any]]) -> None:
+        if query_log:
+            ids = [r["article_id"] for r in results]
+            query_log.record("search", q, ids, search_outcome(ids))
+
     state: dict[str, Any] = {
         "db_path": resolved_db_path,
         "searcher": searcher,
-        "llm_client": llm_client if llm_client is not None else _llm_client_from_env(),
+        "llm_client": llm_client if llm_client is not None else llm_from_env(),
         "axes_config": axes_config if axes_config is not None else _axes_config_from_env(),
         "entity_scorer": entity_scorer,
         "intent_classifier": intent_classifier,
@@ -614,11 +603,23 @@ def create_app(
             return None
         return _llm_markdown_renderer().render(narrative)
 
+    def _llm_health() -> dict[str, Any]:
+        """LLM state remembered from past calls; never calls a provider.
+
+        ``/healthz`` skips the API key, so only roles and reasons appear.
+        """
+        client = state["llm_client"]
+        health: dict[str, Any] = {"configured": client is not None, "active": None, "providers": []}
+        if hasattr(client, "status"):
+            health.update(client.status())
+        return health
+
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
         return {
             "status": "ok",
             "searcher_ready": state["searcher"] is not None,
+            "llm": _llm_health(),
         }
 
     @app.get("/robots.txt", response_class=PlainTextResponse)
@@ -900,6 +901,7 @@ def create_app(
                 finally:
                     filter_conn.close()
                 results = results[:limit]
+            _log_search(q, results)
             return JSONResponse({"results": results, "query": q})
         except WenjiError as exc:
             return JSONResponse(status_code=504, content={"error": str(exc)})
@@ -949,11 +951,15 @@ def create_app(
             raise HTTPException(status_code=400, detail="'k' must be a positive integer")
         k_raw = min(k_raw, 50)
         filter_obj = _build_filter(body.get("filter"), demo_src=state["demo_source"])
-        agg = _get_aggregator()
-        try:
-            result = agg.topic_summary(tag, filter=filter_obj, k=k_raw)
-        finally:
-            agg.db.close()
+
+        def _run():
+            agg = _get_aggregator()
+            try:
+                return agg.topic_summary(tag, filter=filter_obj, k=k_raw)
+            finally:
+                agg.db.close()
+
+        result = await run_in_threadpool(_run)
         payload = asdict(result)
         payload["narrative_html"] = _render_narrative(result.narrative)
         # 讓前端能區分「部署未啟用 LLM」（恆常）與「LLM 這次失敗」（暫時）。
@@ -980,16 +986,30 @@ def create_app(
             raise HTTPException(status_code=400, detail="'axis' must be a string or null")
         history = _validate_history(body.get("history"))
         filter_obj = _build_filter(body.get("filter"), demo_src=state["demo_source"])
-        asker = _get_asker()
-        try:
-            # Asker retrieves via the shared Searcher (same connection), so the
-            # whole ask runs under the query lock. LLM latency inside the lock
-            # is acceptable for this deployment (single-tenant, /api/ask is
-            # low-traffic); revisit if ask traffic grows.
-            with _query_lock:
-                result = asker.ask(q, k=k_raw, axis=axis, filter=filter_obj, history=history)
-        finally:
-            asker.db.close()
+
+        # Off the event loop: both the lazy model load in _get_asker and the
+        # LLM call can take many seconds and would stall every other request.
+        def _run():
+            asker = _get_asker()
+            try:
+                answer = asker.ask(
+                    q,
+                    k=k_raw,
+                    axis=axis,
+                    filter=filter_obj,
+                    history=history,
+                    db_lock=_query_lock,
+                )
+            finally:
+                asker.db.close()
+            if query_log:
+                ids = [r.article_id for r in answer.retrieval]
+                # Failed answers are never cached, so None always means "failed now".
+                outcome = ask_outcome(ids, answer.answer, failed=answer.answer is None)
+                query_log.record("ask", q, ids, outcome)
+            return answer
+
+        result = await run_in_threadpool(_run)
         payload = asdict(result)
         payload["narrative_html"] = _render_narrative(result.answer)
         return JSONResponse(payload)
@@ -1033,6 +1053,9 @@ def create_app(
             # close() lives here, not in the route body: the generator outlives
             # the request handler and a caller can disconnect mid-stream.
             text_parts: list[str] = []
+            article_ids: list[str] = []
+            outcome: str | None = None
+            retrieved = False
             try:
                 for ev in asker.ask_stream(
                     q,
@@ -1043,6 +1066,8 @@ def create_app(
                     db_lock=_query_lock,
                 ):
                     if ev.kind == "meta":
+                        article_ids = [r.article_id for r in ev.retrieval]
+                        retrieved = True
                         yield _sse(
                             "meta",
                             {
@@ -1059,18 +1084,27 @@ def create_app(
                         # client can swap it in (same renderer as POST /api/ask).
                         done_payload: dict[str, Any] = {}
                         full_text = "".join(text_parts)
+                        # Before the yield: the client may hang up on receiving it.
+                        outcome = ask_outcome(article_ids, full_text, failed=ev.failed)
                         if full_text:
                             done_payload["narrative_html"] = _render_narrative(full_text)
                         yield _sse("done", done_payload)
             except WenjiError as exc:
                 logger.warning("ask stream aborted: %s", exc)
                 yield _sse("error", {"detail": str(exc)})
+            except GeneratorExit:
+                # The visitor left; "done" may already have settled the outcome.
+                if outcome is None:
+                    outcome = "no_results" if retrieved and not article_ids else "interrupted"
+                raise
             finally:
                 asker.db.close()
+                # Still None after a server error, which is not logged (like a 5xx).
+                if query_log and outcome:
+                    query_log.record("ask", q, article_ids, outcome)
 
-        return StreamingResponse(
+        return _EventStreamResponse(
             _events(),
-            media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
                 # Cloudflare / nginx must not buffer, or the whole point of
@@ -1099,16 +1133,20 @@ def create_app(
         top_sources = min(top_sources, 20)
         per_source = min(per_source, 10)
         filter_obj = _build_filter(body.get("filter"), demo_src=state["demo_source"])
-        agg = _get_aggregator()
-        try:
-            result = agg.concept_perspectives(
-                concept,
-                filter=filter_obj,
-                top_sources=top_sources,
-                per_source=per_source,
-            )
-        finally:
-            agg.db.close()
+
+        def _run():
+            agg = _get_aggregator()
+            try:
+                return agg.concept_perspectives(
+                    concept,
+                    filter=filter_obj,
+                    top_sources=top_sources,
+                    per_source=per_source,
+                )
+            finally:
+                agg.db.close()
+
+        result = await run_in_threadpool(_run)
         payload = asdict(result)
         payload["narrative_html"] = _render_narrative(result.narrative)
         payload["consensus_html"] = [_render_narrative(c) for c in (result.consensus or [])]
@@ -1238,6 +1276,7 @@ def create_app(
                         finally:
                             filter_conn.close()
                     results = results[:10]
+                    _log_search(q, results)
                 except WenjiError as exc:
                     error_message = f"搜尋失敗：{exc}"
 

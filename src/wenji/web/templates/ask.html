@@ -27,6 +27,7 @@
       <button type="submit" class="chat-submit">提問</button>
     </div>
   </form>
+  {% include "_query_log_notice.html" %}
 
   {% if ask_examples %}
   <section class="ask-examples" aria-label="範例問題">
@@ -61,5 +62,5 @@
    gone (single entry point). The inline flag runs at parse time, so it is set
    before the deferred script executes. #}
 <script>window.WENJI_ASK_AUTOSUBMIT = {{ 'true' if query else 'false' }};</script>
-<script src="/static/ask.js?v=0.6.2" defer></script>
+<script src="/static/ask.js?v=0.7.0" defer></script>
 {% endblock %}

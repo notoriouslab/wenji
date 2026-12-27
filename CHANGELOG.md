@@ -5,6 +5,32 @@ All notable changes to **wenji** will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] — 2026-12-27
+
+### Added
+
+- Backup LLM provider (`WENJI_LLM_FALLBACK_*`), used when the primary fails.
+- LLM status in `/healthz`, and `wenji doctor --llm` to test each provider.
+- Opt-in query log (`WENJI_QUERY_LOG_DB`) with automatic expiry and a visitor
+  notice.
+- `WENJI_LLM_OUTPUT_ZH=tw`: Traditional output that keeps the original wording.
+- [Setup guide](docs/llm-providers.md) (Chinese) for running on free LLM tiers.
+
+### Changed
+
+- `/ask` gives the LLM more text from the two best-ranked articles, which uses
+  more tokens per question. Answers cached by earlier versions are regenerated.
+- `/api/ask` citations add `matched_chunk_count`; `chunk_texts` may now carry
+  extra context after the matching chunks. The ask page lists only the chunks
+  that matched the question.
+
+### Fixed
+
+- Waiting on an LLM no longer blocks search.
+- Leaving mid-answer releases the request's database connection right away.
+- Malformed stream frames, or a missing `opencc`, no longer fail the whole
+  request; citations are still returned.
+
 ## [0.6.3] — 2026-12-27
 
 ### Added

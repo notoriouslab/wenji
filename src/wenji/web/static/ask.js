@@ -52,7 +52,8 @@
       li.appendChild(a);
 
       // 條文原文（0.6.0 新增）；沒有就退回文件級摘要
-      var clauses = (c.chunk_texts && c.chunk_texts.length) ? c.chunk_texts : (c.snippet ? [c.snippet] : []);
+      // 只列命中段；其後是補給 LLM 的上下文，不是引用的條文
+      var clauses = (c.chunk_texts && c.chunk_texts.length) ? c.chunk_texts.slice(0, c.matched_chunk_count || 3) : (c.snippet ? [c.snippet] : []);
       clauses.forEach(function (text) {
         var body = el('div', 'ask-citation-clause ask-citation-clamp', text);
         li.appendChild(body);

@@ -12,6 +12,8 @@ Recognised env vars:
 | ``WENJI_LLM_MODEL`` | shared | model name | unset |
 | ``WENJI_LLM_TIMEOUT`` | shared | per-request timeout (seconds) | ``10.0`` |
 | ``WENJI_LLM_EXTRA_BODY`` | shared | JSON object merged into each request body | unset |
+| ``WENJI_LLM_OUTPUT_ZH`` | shared | ``tw`` or ``twp`` output conversion (see :mod:`wenji.core.zh`) | unset |
+| ``WENJI_LLM_FALLBACK_{BASE_URL,API_KEY,MODEL,EXTRA_BODY}`` | backup | same meanings, for the backup provider (see :mod:`wenji.aggregate.provider`) | unset |
 
 When ``LLMConfig.enabled`` is ``False`` (any of base_url / api_key / model
 unset), the aggregator SHALL NOT be instantiated. This
@@ -56,12 +58,12 @@ class LLMConfig:
         return missing
 
 
-def load_llm_extra_body_from_env() -> dict[str, Any]:
-    """Parse ``WENJI_LLM_EXTRA_BODY``; anything but a JSON object is ignored.
+def load_llm_extra_body_from_env(name: str = "WENJI_LLM_EXTRA_BODY") -> dict[str, Any]:
+    """Parse the *name* variable; anything but a JSON object is ignored.
 
     The value itself is not logged, since operators may put credentials in it.
     """
-    raw = os.environ.get("WENJI_LLM_EXTRA_BODY", "").strip()
+    raw = os.environ.get(name, "").strip()
     if not raw:
         return {}
     try:
@@ -69,7 +71,7 @@ def load_llm_extra_body_from_env() -> dict[str, Any]:
     except ValueError:
         parsed = None
     if not isinstance(parsed, dict):
-        logger.warning("WENJI_LLM_EXTRA_BODY is not a JSON object; ignoring it")
+        logger.warning("%s is not a JSON object; ignoring it", name)
         return {}
     return parsed
 

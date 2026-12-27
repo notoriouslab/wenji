@@ -87,7 +87,7 @@ axes:
 | `wenji eval run-benchmark` | 80 題回歸基準（改檢索前後各跑一次） |
 | `wenji stats` / `wenji segment <q>` | corpus 快照 / query pipeline trace |
 
-完整子命令 `wenji --help`；`/api/ask` 問答的 LLM 設定（任何 OpenAI-compatible endpoint）與密鑰安全見 [docs/deployment.md](docs/deployment.md#secrets-hygiene-wenji_llm_)。
+完整子命令 `wenji --help`；用免費 LLM 開啟問答的逐步教學見 [docs/llm-providers.md](docs/llm-providers.md)；`/api/ask` 問答的 LLM 設定（任何 OpenAI-compatible endpoint）與密鑰安全見 [docs/deployment.md](docs/deployment.md#secrets-hygiene-wenji_llm_)。
 
 ### 部署
 
