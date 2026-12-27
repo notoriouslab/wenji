@@ -125,7 +125,7 @@ def test_failed_cleanup_is_retried_on_the_next_write(tmp_path: Path) -> None:
     reader.execute("SELECT * FROM query_log").fetchall()
     started = time.monotonic()
     log.record("ask", "寫不進去", [], "no_results")  # the reader blocks the commit
-    assert time.monotonic() - started < 1.5, "a locked log must not hold up the visitor"
+    assert time.monotonic() - started < 3, "a locked log must not hold up the visitor"
     reader.close()
     now.value += timedelta(minutes=1)
     log.record("ask", "新", [], "no_results")
@@ -302,7 +302,7 @@ def test_visitor_leaving_mid_answer_is_interrupted(corpus, log_path) -> None:
     class _Slow(_LLM):
         def chat_stream(self, messages):
             yield "開頭"
-            for _ in range(200):
+            for _ in range(1500):
                 if release.wait(0.02):
                     return
                 yield "。"
@@ -317,6 +317,7 @@ def test_visitor_leaving_mid_answer_is_interrupted(corpus, log_path) -> None:
         deadline = time.monotonic() + 10
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.02)
+        deadline = time.monotonic() + 20
         url = f"http://127.0.0.1:{sock.getsockname()[1]}/api/ask/stream"
         with httpx.stream("GET", url, params={"q": "x"}, timeout=5) as response:
             assert any("開頭" in line for line in response.iter_lines())

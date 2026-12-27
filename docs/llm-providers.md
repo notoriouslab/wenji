@@ -30,7 +30,13 @@ wenji 不接 LLM 也能搜尋。接上之後，可以用一般問句提問，由
 
 ## 3. 寫入設定檔
 
-在 wenji 的工作目錄建立 `.env`，換掉四個 `<...>`。JSON 外面的單引號要保留。
+先安裝繁體中文輸出需要的選用套件。少了它，下面的 `WENJI_LLM_OUTPUT_ZH` 會讓每次問答都只列出條文、沒有答案：
+
+```bash
+pip install 'wenji[s2twp]'
+```
+
+接著在 wenji 的工作目錄建立 `.env`，換掉三個 `<...>`。JSON 外面的單引號要保留。
 
 ```bash
 # 主力：Cloudflare
@@ -46,18 +52,19 @@ WENJI_LLM_FALLBACK_MODEL=qwen/qwen3.8-27b
 WENJI_LLM_FALLBACK_EXTRA_BODY='{"reasoning_effort": "none"}'
 
 # 兩家共用
-WENJI_LLM_TIMEOUT=30
+WENJI_LLM_TIMEOUT=15
 WENJI_LLM_OUTPUT_ZH=tw
 ```
 
-接著限制只有自己能讀取這個檔案，也不要把它放進版本控制：
+最後限制只有自己能讀取這個檔案，也不要把它放進版本控制：
 
 ```bash
 chmod 600 .env
 ```
 
 - 兩個 `EXTRA_BODY` 都是關閉模型的「推理」階段。不關的話，Gemma 4 的回答時間會從幾秒變成約半分鐘。
-- `WENJI_LLM_OUTPUT_ZH` 確保輸出是繁體中文，需要安裝選用套件：`pip install 'wenji[s2twp]'`。
+- `WENJI_LLM_TIMEOUT` 是等多久沒有回應就換備援（秒，最多 30）。正常回答通常在 8 秒內完成；設太長，主力變慢時使用者就要多等。
+- `WENJI_LLM_OUTPUT_ZH` 確保輸出是繁體中文：
   - `tw`：只換字，不換詞，保留原文的「台」。規章、公文請用這個。
   - `twp`：連用詞一起改成台灣資訊用語，會把「證明文件」變成「證明檔案」、「申請程序」變成「申請程式」。
 
@@ -86,6 +93,7 @@ LLM:
 | `rate_limited` | 額度用完或太頻繁，稍後再試 |
 | `timeout`、`network`、`server_error` | 連線或供應商暫時有問題，稍後再試 |
 | `bad_response` | 有回應但沒有內容，可能是推理沒有關閉 |
+| `output_conversion` | 沒有安裝轉繁套件，執行 `pip install 'wenji[s2twp]'` |
 
 如果顯示 `LLM: not configured`，表示 `.env` 沒有載入，或主力的三個必要設定不完整。
 

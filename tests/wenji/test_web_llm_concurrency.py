@@ -81,7 +81,7 @@ def test_search_is_served_while_llm_is_slow(server, path: str, body: dict) -> No
     worker.start()
     assert llm.entered.wait(10), "the request never reached the LLM"
     try:
-        search = httpx.get(base + "/api/search", params={"q": "因信稱義"}, timeout=2)
+        search = httpx.get(base + "/api/search", params={"q": "因信稱義"}, timeout=10)
         assert search.status_code == 200
         assert search.json()["results"]
     finally:

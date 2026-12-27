@@ -46,6 +46,7 @@
 | `timeout` | `httpx.TimeoutException` | 30 |
 | `network` | 其他 `httpx.HTTPError` | 30 |
 | `bad_response` | 回應格式不符、內容為空 | 0 |
+| `output_conversion` | 輸出轉繁失敗，例如沒有安裝選用套件 | 0 |
 | `error` | 未分類（呼叫端自行建立的例外） | 0 |
 
 切換規則：

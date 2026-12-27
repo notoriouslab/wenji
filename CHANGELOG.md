@@ -21,13 +21,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `/ask` gives the LLM more text from the two best-ranked articles, which uses
   more tokens per question. Answers cached by earlier versions are regenerated.
 - `/api/ask` citations add `matched_chunk_count`; `chunk_texts` may now carry
-  extra context after the matching chunks.
+  extra context after the matching chunks. The ask page lists only the chunks
+  that matched the question.
 
 ### Fixed
 
 - Waiting on an LLM no longer blocks search.
 - Leaving mid-answer releases the request's database connection right away.
-- Malformed stream frames no longer abort an answer.
+- Malformed stream frames, or a missing `opencc`, no longer fail the whole
+  request; citations are still returned.
 
 ## [0.6.3] — 2026-12-27
 

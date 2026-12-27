@@ -175,6 +175,25 @@ def test_error_text_masks_bearer_tokens(stream: bool) -> None:
     assert "secret-key" not in message
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_broken_output_conversion_is_a_provider_failure(stream: bool) -> None:
+    """A missing conversion package must cost the answer, not the whole request."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if stream:
+            return httpx.Response(200, text=_sse({"content": "好"}))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "好"}}]})
+
+    def broken(text: str) -> str:
+        raise RuntimeError("opencc is not installed")
+
+    client = _http_client(handler)
+    client.output_transform = broken
+    with pytest.raises(LLMClientError, match="opencc is not installed") as exc:
+        list(client.chat_stream(MESSAGES)) if stream else client.chat(MESSAGES)
+    assert exc.value.reason == "output_conversion"
+
+
 def test_plain_llm_client_error_has_defaults() -> None:
     exc = LLMClientError("boom")
     assert (exc.reason, exc.retry_after) == ("error", None)

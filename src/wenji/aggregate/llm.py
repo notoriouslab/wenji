@@ -95,7 +95,14 @@ class LLMClient:
         self.timeout = min(self.timeout, 30.0)
 
     def _transform(self, text: str) -> str:
-        return self.output_transform(text) if self.output_transform else text
+        if self.output_transform is None:
+            return text
+        try:
+            return self.output_transform(text)
+        except Exception as exc:
+            raise LLMClientError(
+                f"LLM output conversion failed: {exc}", reason="output_conversion"
+            ) from exc
 
     def _request_body(self, messages: list[dict], *, stream: bool) -> dict[str, Any]:
         body: dict[str, Any] = {"temperature": 0.1, **self.extra_body}
