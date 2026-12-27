@@ -57,10 +57,16 @@
 ## Phase 6 — 發版與驗收
 
 - [ ] 6.1 版本改 0.7.0、更新 `CHANGELOG.md`、更新 `src/wenji/web/templates/ask.html` 中 `ask.js` 的 `?v=` 參數；PR 的 CI 全綠
-- [ ] 6.2 本機端到端：把主力模型名稱改成不存在的值，確認問答由備援回答、`/healthz` 顯示 `active: backup` 與 `model_unavailable`
-- [ ] 6.3 以本機私有的長文章資料庫（路徑記在 `notes/clause-feed/README.md`）抽 5 題做前後對照，沒有任何一題由對變錯（R7）
+- [x] 6.2 本機端到端：把主力模型名稱改成不存在的值，確認問答由備援回答、`/healthz` 顯示 `active: backup` 與 `model_unavailable`
+- [x] 6.3 以本機私有的長文章資料庫（路徑記在 `notes/clause-feed/README.md`）抽 5 題做前後對照，沒有任何一題由對變錯（R7）
 - [ ] 6.4 發版與部署需另行取得同意。部署後確認：搜尋結果與升級前一致、查詢紀錄只在指定站台開啟、告知有顯示
-- [ ] 6.5 用 `notes/clause-feed/` 的腳本以新提示詞直接呼叫兩家 API，由回應的 `usage` 計算每題平均用量與每日可服務題數，更新 `docs/llm-providers.md`（R1）
+- [x] 6.5 用 `notes/clause-feed/` 的腳本以新提示詞直接呼叫兩家 API，由回應的 `usage` 計算每題平均用量與每日可服務題數，更新 `docs/llm-providers.md`（R1）
+
+**Phase 6 本機結果（2026-12-27）**
+- 6.1：版本、更新紀錄與靜態檔版號已更新；PR 的 CI 尚未執行。
+- 6.2：以已停用的模型當主力，問答由備援答對，`/healthz` 顯示 `active: backup` 與 `model_unavailable`。
+- 6.3：長文章資料庫 18 題的檢索結果與引用位置新舊一致；取提示詞增加最多的 5 題以 Gemma 4 對照，沒有由對變錯，新答案增加的具體說法逐一核對，都出自原文。這 5 題平均每題 45.8 → 67.1 neurons。
+- 6.5：額度數字依兩家 API 回傳的用量計算，已寫入教學。
 
 ## Coverage
 
